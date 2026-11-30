@@ -10,9 +10,12 @@ the server only relays the connection setup (SDP and ICE candidates).
   feeds balls, the player moves to the ball on their own, and the phone swing hits it.
   Racket speed sets ball speed, timing (early or late) and the racket face direction
   set the aim, the face tilt sets the depth, and an upward swing adds topspin.
-  The last swing's numbers are shown at the top right for tuning.
-- `public/js/racket.js`: phone orientation to racket pose (with calibration) and the
-  swing detector. Tuning values sit at the top of `practice.js` (`TUNE`) and in
+  The last swing's numbers are shown at the top right for tuning. The ball machine can
+  send groundstrokes, high balls (to smash) or a mix.
+- `public/js/racket.js`: racket pose from the gyroscope with gravity correcting the tilt
+  (the browser's orientation angles break down with the phone on its edge), calibration,
+  and the swing detector: forehand or backhand from the swing direction, smash when the
+  racket points up at contact. Tuning values sit at the top of `practice.js` (`TUNE`) and in
   `SWING_DEFAULTS`.
 - `public/js/physics.js`: ball flight with gravity, drag, spin (Magnus), bounces, net.
 - `public/sensors.html`: the step 1 page, raw motion graphs and connection details.

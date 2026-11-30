@@ -61,6 +61,21 @@ try {
     if (i === 0) await host.screenshot({ path: 'test/practice.png' });
   }
   if (!results.every((r) => r === 'IN' || r === 'DEEP')) throw new Error('perfect swings should land in');
+
+  // High balls: a perfectly timed smash lands in.
+  await host.selectOption('#balls', 'high');
+  await host.waitForFunction(() => !window.__practice.rally || window.__practice.rally.phase !== 'incoming' || window.__practice.rally.kind === 'high', null, { timeout: 15000 });
+  for (let i = 0; i < 2; i++) {
+    // Wait for a high ball to be on its way.
+    await host.waitForFunction(() => window.__practice.rally?.phase === 'incoming' && window.__practice.rally.kind === 'high', null, { timeout: 15000 });
+    const n = await host.evaluate(() => window.__practice.results.length);
+    await host.evaluate(() => window.__practice.perfectSwing());
+    await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot, cross: window.__practice.rally.crossP }));
+    console.log('perfect smash ->', r.result, JSON.stringify(r.shot), 'contact height', r.cross[1].toFixed(2));
+    if (r.shot?.type !== 'smash' || !['IN', 'DEEP'].includes(r.result)) throw new Error('perfect smash should land in');
+    if (i === 0) await host.screenshot({ path: 'test/smash.png' });
+  }
   await host.waitForTimeout(300);
   await host.screenshot({ path: 'test/host.png' });
   ok = errors.length === 0;

@@ -21,6 +21,9 @@ const TUNE = {
   faceAim: 0.3,           // share of racket face direction added to aim
   faceDepth: 0.35,        // degrees of launch angle per degree of face tilt
   targetDist: 19,         // m from contact to bounce for a neutral face
+  smashHeight: 2.6,       // contact height for high balls (overhead)
+  smashDist: 15,          // m from contact to bounce for a smash
+  highShare: 0.35,        // share of high balls in the "mix" setting
   machine: [
     { speed: 15, spin: 80, every: 3.6 },
     { speed: 19, spin: 120, every: 3.2 },
@@ -94,6 +97,13 @@ const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.75, 4, 12), bodyMa
 torso.position.y = 1.05; torso.castShadow = true; player.add(torso);
 const headM = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshLambertMaterial({ color: 0xe8b996 }));
 headM.position.y = 1.72; headM.castShadow = true; player.add(headM);
+const upper = new THREE.Group();          // turns with the swing
+upper.add(torso, headM);
+const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.12, 0.16), bodyMat);
+shoulders.position.y = 1.42; shoulders.castShadow = true; upper.add(shoulders);
+player.add(upper);
+const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 1, 8), new THREE.MeshLambertMaterial({ color: 0xe8b996 }));
+arm.castShadow = true; scene.add(arm);
 const legs = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.6, 4, 10), new THREE.MeshLambertMaterial({ color: 0x1d3557 }));
 legs.position.y = 0.42; legs.castShadow = true; player.add(legs);
 scene.add(player);
@@ -152,6 +162,9 @@ function calibrate() {
 $('calibrate').onclick = calibrate;
 $('hand').onchange = (e) => { handed = e.target.value; detector.opts.handed = handed; store.set('tennis.hand', handed); };
 $('level').onchange = (e) => { level = +e.target.value; };
+let ballMode = store.get('tennis.balls', 'ground');
+$('balls').value = ballMode;
+$('balls').onchange = (e) => { ballMode = e.target.value; store.set('tennis.balls', ballMode); };
 
 // ---------- Game state ----------
 let level = 1;
@@ -173,40 +186,73 @@ addEventListener('keydown', (e) => {
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
+// Fires the ball from the machine and predicts the contact point: for a
+// groundstroke where it crosses the contact plane after the bounce, for a high
+// ball where it comes down through overhead height before bouncing.
 function feedBall(now) {
   const m = TUNE.machine[level];
+  const high = ballMode === 'high' || (ballMode === 'mix' && Math.random() < TUNE.highShare);
   const from = [rand(-1.5, 1.5), 1.0, -COURT.halfLength - 0.3];
   machine.position.x = from[0];
-  // Aim to bounce between the service line and the baseline, somewhere across the court.
-  const target = [rand(-3.0, 3.0), rand(COURT.serviceLine + 0.5, COURT.halfLength - 2.2)];
-  const dx = target[0] - from[0], dz = target[1] - from[2];
-  const heading = Math.atan2(dx, dz) * 180 / Math.PI;   // towards +z
-  const dist = Math.hypot(dx, dz);
-  const spinOf = (dir) => spinFor(dir, m.spin);
-  // solveElevation works in the "towards -z" frame; mirror z for a ball heading to +z.
-  const mirrored = [from[0], from[1], -from[2]];
-  const elev = solveElevation(mirrored, -heading, m.speed, spinOf, dist);
-  const v = velocity(-heading, elev, m.speed);
-  v[2] = -v[2];
-  const dir = v.map((x) => x / m.speed);
-  ball = newBall(from, v, spinOf(dir));
-  // Predict where the ball crosses the contact plane after its bounce.
-  const sim = newBall(from, v, spinOf(dir));
-  let cross = null;
-  for (let i = 0; i < 2000 && !cross; i++) {
-    const pz = sim.p[2];
-    step(sim, 1 / 240);
-    if (sim.bounces >= 1 && pz < TUNE.hitZ && sim.p[2] >= TUNE.hitZ) cross = { t: sim.t, p: [...sim.p] };
+  let v, spin;
+  if (high) {
+    // A lob: steep launch, speed chosen so it comes down through smash height at the target.
+    const target = [rand(-2.5, 2.5), rand(7.5, 10.5)];
+    const dx = target[0] - from[0], dz = target[1] - from[2];
+    const dist = Math.hypot(dx, dz), e = 52 * Math.PI / 180;
+    const dirAt = (sp) => [dx / dist * Math.cos(e) * sp, Math.sin(e) * sp, dz / dist * Math.cos(e) * sp];
+    const reach = (sp) => { const c = predictCross(from, dirAt(sp), [0, 0, 0], true); return c ? Math.hypot(c.p[0] - from[0], c.p[2] - from[2]) : 0; };
+    let lo = 8, hi = 30;
+    for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (reach(mid) < dist) lo = mid; else hi = mid; }
+    v = dirAt((lo + hi) / 2);
+    spin = [0, 0, 0];
+  } else {
+    // Aim to bounce between the service line and the baseline, somewhere across the court.
+    const target = [rand(-3.0, 3.0), rand(COURT.serviceLine + 0.5, COURT.halfLength - 2.2)];
+    const dx = target[0] - from[0], dz = target[1] - from[2];
+    const heading = Math.atan2(dx, dz) * 180 / Math.PI;   // towards +z
+    const spinOf = (dir) => spinFor(dir, m.spin);
+    // solveElevation works in the "towards -z" frame; mirror z for a ball heading to +z.
+    const elev = solveElevation([from[0], from[1], -from[2]], -heading, m.speed, spinOf, Math.hypot(dx, dz));
+    v = velocity(-heading, elev, m.speed);
+    v[2] = -v[2];
+    spin = spinOf(v.map((x) => x / m.speed));
   }
-  if (!cross) cross = { t: sim.t, p: [...sim.p] };
-  const forehand = (handed === 'right' ? cross.p[0] >= -0.3 : cross.p[0] <= 0.3);
-  const side = (forehand ? 1 : -1) * (handed === 'right' ? 1 : -1);
+  ball = newBall(from, v, spin);
+  const cross = predictCross(from, v, spin, high) || { t: 2, p: [0, 1, TUNE.hitZ] };
+  const hs = handed === 'right' ? 1 : -1;
+  let targetX, targetZ, forehand = true;
+  if (high) {
+    targetX = cross.p[0] - hs * 0.25;            // ball just in front of the racket shoulder
+    targetZ = cross.p[2] + 0.35;
+  } else {
+    forehand = hs > 0 ? cross.p[0] >= -0.3 : cross.p[0] <= 0.3;
+    targetX = cross.p[0] - (forehand ? 1 : -1) * hs * TUNE.sideOffset;
+    targetZ = TUNE.playerZ;
+  }
   rally = {
-    phase: 'incoming', launched: now, crossAt: now + cross.t, crossP: cross.p, actualCross: null,
-    forehand, targetX: cross.p[0] - side * TUNE.sideOffset, hit: false,
+    phase: 'incoming', kind: high ? 'high' : 'ground', launched: now, crossAt: now + cross.t, crossP: cross.p,
+    actualCross: null, forehand, targetX, targetZ, hit: false,
   };
   session.balls++;
   updateSession();
+}
+
+// True when the ball has just passed the contact point of this kind of ball.
+function crossed(b, prevP, high) {
+  if (high) return b.bounces === 0 && b.v[1] < 0 && prevP[1] >= TUNE.smashHeight && b.p[1] < TUNE.smashHeight;
+  return b.bounces >= 1 && prevP[2] < TUNE.hitZ && b.p[2] >= TUNE.hitZ;
+}
+
+function predictCross(from, v, spin, high) {
+  const sim = newBall(from, v, spin);
+  for (let i = 0; i < 2400; i++) {
+    const prevP = [...sim.p];
+    step(sim, 1 / 240);
+    if (crossed(sim, prevP, high)) return { t: sim.t, p: [...sim.p] };
+    if (sim.done || sim.hitNet) return null;
+  }
+  return null;
 }
 
 function onSwing(s) {
@@ -225,22 +271,23 @@ function onSwing(s) {
 function hitBall(s, dt) {
   rally.hit = true;
   const handSign = handed === 'right' ? 1 : -1;
-  const fhSign = s.type === 'forehand' ? 1 : -1;
-  const speed = THREE.MathUtils.clamp(14 + (s.speed - 7) * 1.25, 12, 40);
+  const smash = s.type === 'smash';
+  const fhSign = s.type === 'backhand' ? -1 : 1;
+  const speed = smash ? THREE.MathUtils.clamp(18 + (s.speed - 7) * 1.4, 18, 45) : THREE.MathUtils.clamp(14 + (s.speed - 7) * 1.25, 12, 40);
   // Early contact pulls the ball (a right-hander's forehand goes left), late pushes it.
   let heading = -dt * TUNE.timingAim * fhSign * handSign;
   if (s.hasOrientation) heading += s.faceYaw * TUNE.faceAim;
   heading = THREE.MathUtils.clamp(heading, -28, 28);
-  const topspin = THREE.MathUtils.clamp(120 + s.lift * 22, -200, 450);
+  const topspin = smash ? 40 : THREE.MathUtils.clamp(120 + s.lift * 22, -200, 450);
   const from = rally.actualCross ? rally.actualCross.p : [...ball.p];
   from[1] = Math.max(from[1], 0.3);
   const spinOf = (dir) => spinFor(dir, topspin);
-  let elev = solveElevation(from, heading, speed, spinOf, TUNE.targetDist);
+  let elev = solveElevation(from, heading, speed, spinOf, smash ? TUNE.smashDist : TUNE.targetDist, -35, 40);
   if (s.hasOrientation) elev += THREE.MathUtils.clamp(s.faceTilt, -40, 40) * TUNE.faceDepth;
   const v = velocity(heading, elev, speed);
   ball = newBall(from, v, spinOf(v.map((x) => x / speed)));
   rally.phase = 'outgoing';
-  rally.shot = { speed, heading, elev, topspin, dt };
+  rally.shot = { type: s.type, speed, heading, elev, topspin, dt };
   session.hits++;
   updateSession();
   phone.send({ type: 'buzz', ms: 35 });
@@ -281,14 +328,15 @@ function flash(text, cls) {
   flashTimer = setTimeout(() => { el.className = ''; }, 1100);
 }
 
-// Test hook: a perfectly timed forehand for the next incoming ball.
-debug.perfectSwing = () => new Promise((resolve) => {
+// Test hook: a perfectly timed swing (forehand, or smash for a high ball) for the next ball.
+debug.perfectSwing = (type = null) => new Promise((resolve) => {
   const wait = () => {
     if (!rally || rally.phase !== 'incoming') { setTimeout(wait, 20); return; }
     const at = rally.crossAt;
     setTimeout(() => {
       const t = performance.now() / 1000;
-      const s = { t, detectedAt: t, speed: 16, speedDeg: 917, type: 'forehand', faceTilt: 0, faceYaw: 0, lift: 2, hasOrientation: true };
+      const kind = type || (rally.kind === 'high' ? 'smash' : 'forehand');
+      const s = { t, detectedAt: t, speed: 16, speedDeg: 917, type: kind, faceTilt: 0, faceYaw: 0, lift: 2, hasOrientation: true };
       onSwing(s); resolve(s);
     }, Math.max(0, (at - performance.now() / 1000) * 1000));
   };
@@ -300,6 +348,10 @@ const SUB = 1 / 240;
 let last = performance.now() / 1000;
 let acc = 0;
 const rq = new THREE.Quaternion();
+const shaftDir = new THREE.Vector3(), chest = new THREE.Vector3(), hand = new THREE.Vector3();
+const shoulder = new THREE.Vector3(), armVec = new THREE.Vector3();
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+let lookY = 0.6;
 
 function update(now, dt) {
   if (!rally || rally.phase === 'done') {
@@ -310,13 +362,13 @@ function update(now, dt) {
     acc += dt;
     while (acc >= SUB) {
       acc -= SUB;
-      const pz = ball.p[2];
+      const prevP = [...ball.p];
       const ev = step(ball, SUB);
       if (!rally) continue;
       if (rally.phase === 'incoming') {
-        if (!rally.actualCross && ball.bounces >= 1 && pz < TUNE.hitZ && ball.p[2] >= TUNE.hitZ) rally.actualCross = { t: now, p: [...ball.p] };
-        if (ball.p[2] > TUNE.hitZ + 1 && !rally.hit && now - (rally.actualCross?.t ?? rally.crossAt) > TUNE.timingWindow + 0.05) finishRally('MISS', 'bad');
-        if (ball.done) finishRally('MISS', 'bad');
+        if (!rally.actualCross && crossed(ball, prevP, rally.kind === 'high')) rally.actualCross = { t: now, p: [...ball.p] };
+        if (!rally.hit && now - (rally.actualCross?.t ?? rally.crossAt) > TUNE.timingWindow + 0.05) finishRally('MISS', 'bad');
+        else if (ball.done) finishRally('MISS', 'bad');
       } else if (rally.phase === 'outgoing') {
         if (ev.includes('net')) finishRally('NET', 'bad');
         else if (ev.includes('bounce') && ball.bounces === 1) {
@@ -331,19 +383,38 @@ function update(now, dt) {
       }
     }
   }
-  // Player moves to the incoming ball.
-  const tx = rally && rally.phase === 'incoming' ? rally.targetX : 0;
-  const dx = tx - player.position.x;
-  player.position.x += Math.sign(dx) * Math.min(Math.abs(dx), TUNE.playerSpeed * dt);
-  player.position.z = TUNE.playerZ;
+  // Player moves to the incoming ball, then back to the middle.
+  const incoming = rally && rally.phase === 'incoming';
+  const tx = incoming ? rally.targetX : 0, tz = incoming ? rally.targetZ : TUNE.playerZ;
+  const dx = tx - player.position.x, dz = tz - player.position.z, d = Math.hypot(dx, dz);
+  if (d > 1e-4) {
+    const stepLen = Math.min(d, TUNE.playerSpeed * dt);
+    player.position.x += dx / d * stepLen;
+    player.position.z += dz / d * stepLen;
+  }
   marker.material.opacity = Math.max(0, marker.material.opacity - dt * 0.4);
 }
 
 function render() {
-  // Racket at the hand, on the forehand side, oriented like the phone.
+  // The racket hand goes where the racket points: out to the right for a
+  // right-hander's forehand, across the body for a backhand, above the head
+  // for a smash. The upper body turns with it.
   const side = handed === 'right' ? 1 : -1;
-  racket.position.set(player.position.x + side * 0.3, 1.0, player.position.z - 0.25);
   if (pose.hasOrientation) racket.quaternion.copy(pose.quaternion(rq));
+  shaftDir.set(0, 1, 0).applyQuaternion(racket.quaternion);
+  const turn = THREE.MathUtils.clamp(Math.atan2(shaftDir.x, -shaftDir.z) * 0.55, -1.1, 1.1);
+  upper.rotation.y += (-turn - upper.rotation.y) * 0.35;
+  chest.set(player.position.x, 1.25, player.position.z - 0.1);
+  hand.copy(chest).addScaledVector(shaftDir, 0.5);
+  hand.y = Math.max(hand.y, 0.55);
+  racket.position.copy(hand);
+  shoulder.set(side * 0.24, 1.42, 0);
+  player.updateMatrixWorld();
+  upper.localToWorld(shoulder);
+  armVec.subVectors(hand, shoulder);
+  arm.position.copy(shoulder).addScaledVector(armVec, 0.5);
+  arm.scale.set(1, Math.max(armVec.length(), 0.05), 1);
+  arm.quaternion.setFromUnitVectors(Y_AXIS, armVec.normalize());
   if (ball) {
     ballM.position.set(...ball.p);
     blob.position.set(ball.p[0], 0.006, ball.p[2]);
@@ -351,8 +422,10 @@ function render() {
     blob.scale.setScalar(1 + h * 0.3);
     blob.material.opacity = 0.35 / (1 + h * 0.6);
   }
-  camera.position.set(player.position.x * 0.6 - side * 0.7, 2.7, TUNE.playerZ + 4.2);
-  camera.lookAt(player.position.x * 0.3, 0.6, -3);
+  const ballUp = ball ? Math.max(0, ball.p[1] - 3) * 0.35 : 0;
+  lookY += (0.6 + ballUp - lookY) * 0.08;
+  camera.position.set(player.position.x * 0.6 - side * 0.7, 2.7, Math.max(player.position.z, TUNE.playerZ - 2) + 4.2);
+  camera.lookAt(player.position.x * 0.3, lookY, -3);
   renderer.render(scene, camera);
 }
 

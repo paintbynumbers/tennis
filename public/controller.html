@@ -126,7 +126,7 @@ function startSim() {
   let lastAlpha = 0;
   setInterval(() => {
     const t = (performance.now() - t0) / 1000;
-    const phase = t % 2;
+    const phase = (t + 0.5) % 2;   // start at rest, so auto-calibration sees the ready pose
     let alpha, rate, lift = 0;
     if (phase < 0.3) {            // swing: alpha -180 -> 0, fastest at -90 (contact)
       const f = phase / 0.3;
