@@ -24,11 +24,21 @@ export function connectPhone({ qrEl, urlEl, onStatus = () => {}, onMotion = () =
     stats.controllerUrl = url;
     if (!stats.connected) onStatus('Scan the QR code with your phone', '');
   });
-  sig.addEventListener('error', (e) => onStatus(`Relay error: ${e.detail.reason}`, 'bad'));
+  const relayErrors = {
+    rooms: 'The relay already has 2 open game screens from your network. Close other game tabs; old ones expire after a while. Retrying…',
+    rate: 'Too many new rooms in the last minute. Retrying shortly…',
+  };
+  let lastError = null;
+  sig.addEventListener('error', (e) => {
+    lastError = relayErrors[e.detail.reason] || `Relay error: ${e.detail.reason}. Retrying…`;
+    stats.relayError = e.detail.reason;
+    onStatus(lastError, 'bad');
+  });
+  sig.addEventListener('room', () => { lastError = null; stats.relayError = null; });
   sig.addEventListener('close', () => {
     if (stats.connected) return;
     if (qrEl) qrEl.innerHTML = '';
-    onStatus('Reaching the relay…', '');
+    onStatus(lastError || 'Reaching the relay…', lastError ? 'bad' : '');
   });
 
   link.addEventListener('open', async () => {
