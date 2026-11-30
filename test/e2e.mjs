@@ -87,14 +87,14 @@ try {
     console.log('perfect slice ->', r.result, JSON.stringify(r.shot));
     if (r.shot.topspin >= -40 || !['IN', 'DEEP'].includes(r.result)) throw new Error('an open-face swing should be a slice that lands in');
   }
-  // A lob: slow swing, open face.
+  // Low to high with an open face: a high ball that clears the net well and lands in.
   {
     const n = await host.evaluate(() => window.__practice.results.length);
-    await host.evaluate(() => window.__practice.perfectSwing('forehand', { faceTilt: 25, lift: 1, speed: 8, speedDeg: 460 }));
+    await host.evaluate(() => window.__practice.perfectSwing('forehand', { faceTilt: 20, lift: 3 }));
     await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot }));
-    console.log('perfect lob ->', r.result, JSON.stringify(r.shot));
-    if (r.shot.type !== 'lob' || r.shot.elev < 30 || !['IN', 'DEEP'].includes(r.result)) throw new Error('a slow open-face swing should be a lob that lands in');
+    console.log('high ball ->', r.result, JSON.stringify(r.shot));
+    if (!r.shot.high || r.shot.topspin < 0 || !['IN', 'DEEP'].includes(r.result)) throw new Error('an open face swung low to high should be a high topspin ball that lands in');
   }
   // Closed face on a topspin swing: more topspin, still over the net.
   {

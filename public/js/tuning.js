@@ -19,7 +19,7 @@ export function tuningSpec(T, S) {
     ]],
     ['Depth and net', [
       [T, 'targetDist', 'Neutral swing length (m)', 12, 24, 0.5, 'Distance from contact to bounce for a neutral face. About 19 lands deep.'],
-      [T, 'faceDepth', 'Depth from face tilt', 0, 1, 0.02, 'Degrees of launch angle per degree of open or closed face.'],
+      [T, 'faceDepth', 'Height from face tilt', 0, 1, 0.02, 'Degrees of launch angle per degree of open (higher) or closed (lower) face.'],
       [T, 'closedSafe', 'Closed face allowed (°)', 0, 30, 1, 'How far the face may close before it drives the ball down.'],
       [T, 'closedDepth', 'Penalty for a closed face', 0, 1, 0.02, 'Extra degrees down per degree closed beyond the allowed amount.'],
       [T, 'netAssist', 'Net help (°)', 0, 5, 0.25, 'A ball that clears the tape with this much more lift is helped over. 0 = no help.'],
@@ -29,15 +29,16 @@ export function tuningSpec(T, S) {
       [T, 'liftSpin', 'Topspin from upward swing', 0, 80, 1, 'rad/s per m/s² of upward racket acceleration.'],
       [T, 'closedTopspin', 'Topspin from closed face', 0, 30, 0.5, 'rad/s per degree the face is closed (beyond 3°).'],
     ]],
-    ['Slice and lob', [
-      [T, 'sliceFrom', 'Face open before slice (°)', 0, 40, 1, 'An open face beyond this starts adding backspin.'],
+    ['Height', [
+      [T, 'pathHeight', 'Height from upward swing', 0, 4, 0.05, 'Degrees of launch angle per m/s² of low-to-high swing.'],
+      [T, 'heightSlows', 'Pace taken off by height (%/°)', 0, 5, 0.1, 'Ball speed lost per degree above a neutral swing. Lower = high balls fly longer.'],
+      [T, 'maxLaunch', 'Highest launch angle (°)', 15, 60, 1, 'Upper limit for how steeply the ball can leave the racket.'],
+      [T, 'highBallFrom', '"High ball" label from (°)', 2, 20, 0.5, 'The panel calls a shot a high ball when it leaves this much above a neutral swing.'],
+    ]],
+    ['Slice', [
+      [T, 'sliceFrom', 'Face open before slice (°)', 0, 40, 1, 'An open face beyond this starts adding backspin on a level or downward swing.'],
       [T, 'slicePerDeg', 'Backspin per degree open', 0, 40, 0.5, 'rad/s of backspin per degree beyond the slice threshold.'],
-      [T, 'lobTilt', 'Face open for a lob (°)', 0, 60, 1, 'Open face needed for a lob (with a slow swing).'],
-      [T, 'lobMaxSpeed', 'Lob swing speed limit (rad/s)', 5, 25, 0.5, 'Open-face swings slower than this are lobs, faster ones slices.'],
-      [T, 'lobDist', 'Lob length (m)', 12, 24, 0.5, 'Distance from contact to bounce for a lob.'],
-      [T, 'lobSpeedBase', 'Lob ball speed (m/s)', 10, 30, 0.5, 'Lob speed from a very slow swing.'],
-      [T, 'lobSpeedPerRad', 'Lob speed per racket speed', 0, 3, 0.05, 'Extra m/s per rad/s on a lob.'],
-      [T, 'lobSpin', 'Lob topspin (rad/s)', -100, 300, 5, 'Spin on a lob.'],
+      [T, 'sliceUpCancel', 'Upward swing that cancels slice', 0.5, 8, 0.25, 'm/s² of low-to-high swing at which an open face gives height instead of backspin.'],
     ]],
     ['Smash', [
       [T, 'smashDist', 'Smash length (m)', 8, 20, 0.5, 'Distance from contact to bounce for a smash.'],

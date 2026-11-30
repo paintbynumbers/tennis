@@ -20,7 +20,12 @@ const TUNE = {
   timingWindow: 0.20,     // s either side of the ideal contact moment
   timingAim: 110,         // degrees of aim change per second of early/late
   faceAim: 0.3,           // share of racket face direction added to aim
-  faceDepth: 0.2,         // degrees of launch angle per degree of face tilt
+  faceDepth: 0.3,         // degrees of launch angle per degree of face tilt (open = higher)
+  pathHeight: 1.2,        // degrees of launch angle per m/s² of upward swing (low to high = higher)
+  sliceUpCancel: 2.5,     // m/s² of upward swing that turns an open face from slice into height
+  highBallFrom: 7,        // degrees above a neutral swing that the panel calls a high ball
+  maxLaunch: 40,          // degrees: highest launch angle
+  heightSlows: 1.7,       // % of ball speed taken off per degree above a neutral swing
   targetDist: 19,         // m from contact to bounce for a neutral face
   aimKeep: 0.3,           // a neutral swing lands at this share of the contact point's sideways offset
   smashHeight: 2.6,       // contact height for high balls (overhead)
@@ -32,9 +37,6 @@ const TUNE = {
   closedSafe: 10,         // degrees of closed face that topspin absorbs
   closedDepth: 0.3,       // extra degrees down per degree closed beyond that
   netAssist: 1.25,        // a ball that clears the net with this much more lift (degrees) is helped over
-  lobTilt: 15,            // open face beyond this on a slow swing = lob
-  lobMaxSpeed: 11,        // rad/s (~630 deg/s): faster open-face swings are slices
-  lobDist: 19,            // m from contact to bounce for a lob
   highShare: 0.35,        // share of high balls in the "mix" setting
   driveBase: 14,          // m/s ball speed from a minimum swing (7 rad/s)
   drivePerRad: 1.25,      // m/s more per rad/s of racket speed
@@ -43,9 +45,6 @@ const TUNE = {
   smashSpin: 40,          // rad/s topspin on a smash
   topspinBase: 140,       // rad/s topspin of a level swing with a neutral face
   liftSpin: 30,           // rad/s topspin per m/s² of upward racket acceleration
-  lobSpeedBase: 18,       // m/s lob speed from a very slow swing (5 rad/s)
-  lobSpeedPerRad: 0.8,    // m/s more per rad/s on a lob
-  lobSpin: 80,            // rad/s topspin on a lob
   maxAim: 28,             // degrees: widest sideways aim
   machine: [
     { speed: 15, spin: 80, every: 3.6 },
@@ -312,35 +311,33 @@ function hitBall(s, dt) {
   const from = rally.actualCross ? rally.actualCross.p : [...ball.p];
   from[1] = Math.max(from[1], 0.3);
   const tilt = s.hasOrientation ? s.faceTilt : 0;
-  // Lob: a slower swing with a clearly open face sends the ball high and deep.
-  const lob = !smash && tilt > TUNE.lobTilt && s.speed < TUNE.lobMaxSpeed;
+  const up = Math.max(0, s.lift);
+  // An open face slices only on a level or downward swing; brushing up with an
+  // open face lifts the ball instead.
+  const sliceShare = THREE.MathUtils.clamp(1 - up / TUNE.sliceUpCancel, 0, 1);
   // Spin: a low-to-high path and a slightly closed face add topspin; a clearly
-  // open face (tilted back) adds backspin, so an open face on a fast level or
-  // downward swing is a slice.
+  // open face on a level or downward swing adds backspin (slice).
   let topspin;
   if (smash) topspin = TUNE.smashSpin;
-  else if (lob) topspin = TUNE.lobSpin;
   else {
     const open = Math.max(0, tilt - TUNE.sliceFrom), closed = Math.max(0, -tilt - 3);
-    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + s.lift * TUNE.liftSpin + closed * TUNE.closedTopspin - open * TUNE.slicePerDeg, -320, 480);
+    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + s.lift * TUNE.liftSpin + closed * TUNE.closedTopspin - open * TUNE.slicePerDeg * sliceShare, -320, 480);
   }
   const spinOf = (dir) => spinFor(dir, topspin);
-  let elev, shotSpeed = speed;
-  if (lob) {
-    // Highest arc that still reaches the target depth.
-    shotSpeed = THREE.MathUtils.clamp(TUNE.lobSpeedBase + (s.speed - 5) * TUNE.lobSpeedPerRad, 10, 30);
-    elev = 40;
-    for (let e = 65; e >= 30; e -= 0.5) {
-      const r = predictBounce(from, velocity(heading, e, shotSpeed), spinOf(velocity(heading, e, 1)));
-      if (r && !r.net && Math.hypot(r.p[0] - from[0], r.p[2] - from[2]) >= TUNE.lobDist) { elev = e; break; }
-    }
-  } else {
-    elev = solveElevation(from, heading, speed, spinOf, smash ? TUNE.smashDist : TUNE.targetDist, -35, 40);
-    // Face tilt changes the depth a little (a slice's open face goes into spin instead).
-    const depthTilt = THREE.MathUtils.clamp(tilt, -35, topspin < 0 ? 0 : TUNE.sliceFrom);
-    elev += depthTilt * (smash ? TUNE.smashFaceDepth : TUNE.faceDepth);
+  let shotSpeed = speed;
+  const neutral = solveElevation(from, heading, speed, spinOf, smash ? TUNE.smashDist : TUNE.targetDist, -35, 40);
+  let elev = neutral;
+  if (smash) elev += tilt * TUNE.smashFaceDepth;
+  else {
+    // Height comes from the face angle and the swing path together: an open face
+    // and a low-to-high path both send the ball higher. On a slice the open face
+    // goes into backspin instead of height.
+    let heightTilt = tilt <= TUNE.sliceFrom ? tilt : TUNE.sliceFrom + (tilt - TUNE.sliceFrom) * (1 - sliceShare);
+    if (topspin < 0) heightTilt = Math.min(heightTilt, 0);
+    elev += THREE.MathUtils.clamp(heightTilt, -35, 40) * TUNE.faceDepth + s.lift * TUNE.pathHeight;
     // A face closed past ~10 degrees drives the ball down hard: topspin can't save a badly closed face.
-    if (!smash) elev += Math.min(0, depthTilt + TUNE.closedSafe) * TUNE.closedDepth;
+    elev += Math.min(0, tilt + TUNE.closedSafe) * TUNE.closedDepth;
+    elev = Math.min(elev, TUNE.maxLaunch);
     // Help near misses over the net: a ball that would clip the tape gets lifted,
     // but only if a small lift is enough. Clearly bad swings still find the net.
     const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
@@ -350,17 +347,21 @@ function hitBall(s, dt) {
       }
     }
   }
+  // A higher ball is hit with less pace (the open face and the upward brush
+  // take speed off), so extra height arcs the ball rather than sending it long.
+  if (!smash && elev > neutral) shotSpeed = speed * Math.max(0.5, 1 - (elev - neutral) * TUNE.heightSlows / 100);
+  const high = !smash && elev - neutral > TUNE.highBallFrom;
   const v = velocity(heading, elev, shotSpeed);
   ball = newBall(from, v, spinOf(v.map((x) => x / shotSpeed)));
   rally.phase = 'outgoing';
-  rally.shot = { type: lob ? 'lob' : s.type, speed: shotSpeed, heading, elev, topspin, dt };
+  rally.shot = { type: s.type, high, speed: shotSpeed, heading, elev, neutral, topspin, dt };
   rally.from = from.map((v) => +v.toFixed(2));
   session.hits++;
   updateSession();
   phone.send({ type: 'buzz', ms: 35 });
   $('h-timing').textContent = Math.abs(dt) < 0.03 ? 'perfect' : dt < 0 ? `${(-dt * 1000).toFixed(0)} ms early` : `${(dt * 1000).toFixed(0)} ms late`;
   $('h-ball').textContent = `${(shotSpeed * 3.6).toFixed(0)} km/h`;
-  if (lob) $('h-type').textContent = `${s.type} lob`;
+  if (high) $('h-type').textContent = `${s.type}, high ball`;
   const rpm = Math.abs(topspin * 9.55).toFixed(0);
   $('h-spin').textContent = topspin > 300 ? `heavy topspin ${rpm} rpm` : topspin > 60 ? `topspin ${rpm} rpm` : topspin < -40 ? `slice ${rpm} rpm` : 'flat';
 }

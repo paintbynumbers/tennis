@@ -11,9 +11,9 @@ the server only relays the connection setup (SDP and ICE candidates).
   Racket speed sets ball speed, timing (early or late) and the racket face direction
   set the aim, the face tilt sets the depth, and an upward swing adds topspin.
   Spin: a low-to-high swing or a slightly closed face gives topspin, a level swing is
-  flat, and a clearly open face (tilted back past about 12 degrees) on a fast swing gives
-  slice. A slower swing (under about 630 deg/s) with the face open past 15 degrees is a
-  lob. Drives and smashes get a few degrees of help over the net. The camera can be third or first
+  flat, and a clearly open face (past about 12 degrees) on a level or downward swing gives
+  slice. Height comes from the face angle and the swing path together: an open face swung
+  low to high sends a high topspin ball. Near misses get a little help over the net. The camera can be third or first
   person (key V). The last swing's numbers are shown at the top right. The Tuning
   button opens a slider for every swing-to-ball setting (`public/js/tuning.js`), saved in
   the browser; "Copy settings" copies the changed values as JSON. The ball machine can
