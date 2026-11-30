@@ -4,14 +4,13 @@
 // stands at the near baseline (+z) and faces the net and the far side (-z);
 // +x is the player's right.
 //
-// Phone frame (W3C): x to the right of the screen, y to the top of the phone,
-// z out of the screen. The phone is the racket handle: its top (+y) is the
-// racket shaft, its screen normal (+z) the racket face.
+// Phone frame (W3C DeviceOrientation): x to the right of the screen, y to the
+// top of the phone, z out of the screen. The phone is the racket handle:
+// its top (+y) is the racket shaft, its screen normal (+z) the racket face.
 //
-// The pose is tracked from the gyroscope (integrated) with gravity correcting
-// the tilt. The browser's deviceorientation angles are not used: they hit a
-// singularity exactly when the phone is held on its edge like a racket, and
-// flip between the two racket faces.
+// The racket pose comes from the browser's deviceorientation angles. The
+// gyroscope's rotation rate is used only for its size (swing speed), never
+// for directions: phones disagree on its axes.
 //
 // Calibration: hold the phone like a racket pointing at the screen, top of
 // the phone forward, phone on its edge, and calibrate. The forward direction
@@ -20,75 +19,52 @@ import * as THREE from '../vendor/three.module.min.js';
 
 const D2R = Math.PI / 180;
 const ok3 = (v) => v.every(Number.isFinite);
-const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 export class RacketPose {
   constructor() {
-    this.q = new THREE.Quaternion();     // phone -> world
-    this.up = new THREE.Vector3(0, 0, 1); // world up seen in the phone frame (from gravity)
+    this.qEarth = new THREE.Quaternion();   // phone -> earth (x east, y north, z up)
+    this.qMap = new THREE.Quaternion();     // earth -> game world, set by calibrate()
     this.calibrated = false;
     this.hasOrientation = false;
-    this.lastT = null;
-    this.dq = new THREE.Quaternion();
-    this.corr = new THREE.Quaternion();
-    this.v = new THREE.Vector3();
+    this.euler = new THREE.Euler();
   }
 
   update(sample) {
-    // Gravity: acceleration including gravity minus linear acceleration points up.
-    let g = null;
-    if (ok3(sample.accG)) {
-      g = this.v.set(...sample.accG);
-      if (ok3(sample.acc)) g.sub(new THREE.Vector3(...sample.acc));
-      const len = g.length();
-      if (len < 6 || len > 14) g = null; else g.divideScalar(len);
-    }
-    if (g) { this.up.copy(g); this.hasOrientation = true; }
-    if (!this.calibrated) { if (g) this.calibrate(); this.lastT = sample.t; return; }
-
-    const dt = this.lastT == null ? 0 : Math.min(Math.max((sample.t - this.lastT) / 1000, 0), 0.05);
-    this.lastT = sample.t;
-    if (dt > 0 && ok3(sample.rot)) {
-      // rotationRate: alpha about z, beta about x, gamma about y (deg/s), in the phone frame.
-      const [ra, rb, rg] = sample.rot;
-      const wx = rb * D2R, wy = rg * D2R, wz = ra * D2R;
-      const ang = Math.hypot(wx, wy, wz) * dt;
-      if (ang > 1e-9) {
-        this.dq.setFromAxisAngle(this.v.set(wx, wy, wz).normalize(), ang);
-        this.q.multiply(this.dq);
-      }
-    }
-    if (g) {
-      // Nudge the tilt towards gravity (complementary filter). Yaw is left alone.
-      const predicted = this.v.copy(this.up).applyQuaternion(this.q);
-      this.corr.setFromUnitVectors(predicted, WORLD_UP);
-      this.q.premultiply(new THREE.Quaternion().slerp(this.corr, 0.04));
-      this.q.normalize();
+    const [a, b, g] = sample.orient;
+    if (ok3(sample.orient)) {
+      // W3C: R = Rz(alpha) * Rx(beta) * Ry(gamma)
+      this.euler.set(b * D2R, g * D2R, a * D2R, 'ZXY');
+      this.qEarth.setFromEuler(this.euler);
+      this.hasOrientation = true;
+      if (!this.calibrated) this.calibrate();
     }
   }
 
   calibrate() {
-    // Phone basis: up (from gravity), forward = the top of the phone made
-    // horizontal (or the back of the phone if it points straight up or down).
-    const up = this.up.clone().normalize();
-    let f = new THREE.Vector3(0, 1, 0);
-    f.addScaledVector(up, -f.dot(up));
-    if (f.lengthSq() < 0.05) { f = new THREE.Vector3(0, 0, -1); f.addScaledVector(up, -f.dot(up)); }
+    // Forward = the phone's top direction, flattened to horizontal. If the
+    // phone points straight up or down, fall back to the back of the phone.
+    const up = new THREE.Vector3(0, 0, 1);
+    let f = new THREE.Vector3(0, 1, 0).applyQuaternion(this.qEarth);
+    f.z = 0;
+    if (f.lengthSq() < 0.05) { f = new THREE.Vector3(0, 0, -1).applyQuaternion(this.qEarth); f.z = 0; }
+    if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
     f.normalize();
     const r = new THREE.Vector3().crossVectors(f, up).normalize();
-    // Phone basis (r, f, up) -> world basis (+x, -z, +y).
-    const phone = new THREE.Matrix4().makeBasis(r, f, up);
+    // Earth basis (r, f, up) -> world basis (+x, -z, +y).
+    const earth = new THREE.Matrix4().makeBasis(r, f, up);
     const world = new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0));
-    this.q.setFromRotationMatrix(world.multiply(phone.transpose()));
-    this.calibrated = true;
+    const m = world.multiply(earth.transpose());
+    this.qMap.setFromRotationMatrix(m);
+    this.calibrated = this.hasOrientation;
   }
 
   // Racket orientation in the world (local +y shaft, +z face normal).
-  quaternion(out = new THREE.Quaternion()) { return out.copy(this.q); }
+  quaternion(out = new THREE.Quaternion()) { return out.copy(this.qMap).multiply(this.qEarth); }
 
   // A phone-frame vector (e.g. rotation rate, acceleration) in world axes.
-  toWorld(v, out = new THREE.Vector3()) { return out.set(v[0], v[1], v[2]).applyQuaternion(this.q); }
+  toWorld(v, out = new THREE.Vector3()) { return out.set(v[0], v[1], v[2]).applyQuaternion(this.quaternion(tmpQ)); }
 }
+const tmpQ = new THREE.Quaternion();
 
 export const SWING_DEFAULTS = {
   startSpeed: 5,      // rad/s (~290 deg/s): a swing begins
@@ -111,6 +87,7 @@ export class SwingDetector {
     this.w = new THREE.Vector3();
     this.a = new THREE.Vector3();
     this.q = new THREE.Quaternion();
+    this.sh = new THREE.Vector3();
   }
 
   feed(sample, t) {
@@ -125,7 +102,7 @@ export class SwingDetector {
     if (this.state === 'idle') {
       if (speed >= o.startSpeed && t - this.quietSince >= 0) {
         this.state = 'active';
-        this.s = { start: t, peak: 0, tPeak: t, yaw: 0, lift: 0, n: 0, q: new THREE.Quaternion() };
+        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, n: 0, q: new THREE.Quaternion() };
       } else return null;
     }
 
@@ -133,8 +110,17 @@ export class SwingDetector {
       const s = this.s;
       s.n++;
       s.lift += this.a.y;
+      // How far the racket shaft has turned about the vertical (counter-clockwise +).
+      const h = this.heading();
+      if (h != null && s.lastHeading != null) {
+        let d = h - s.lastHeading;
+        if (d > Math.PI) d -= 2 * Math.PI;
+        if (d < -Math.PI) d += 2 * Math.PI;
+        s.turn += d;
+      }
+      if (h != null) s.lastHeading = h;
       if (speed > s.peak) {
-        s.peak = speed; s.tPeak = t; s.yaw = this.w.y; s.wPeak = this.w.clone();
+        s.peak = speed; s.tPeak = t;
         this.pose.quaternion(s.q);
       }
       if (speed < s.peak * o.releaseRatio || t - s.start > 0.8) {
@@ -152,13 +138,20 @@ export class SwingDetector {
     return null;
   }
 
+  // Heading of the racket shaft in the horizontal plane (radians), or null when it points nearly straight up or down.
+  heading() {
+    const sh = this.sh.set(0, 1, 0).applyQuaternion(this.pose.quaternion(this.q));
+    if (sh.x * sh.x + sh.z * sh.z < 0.04) return null;
+    return Math.atan2(-sh.x, -sh.z);
+  }
+
   emit(s, t) {
     const handedSign = this.opts.handed === 'left' ? -1 : 1;
     // Racket shaft pointing up at contact: an overhead (smash). Otherwise the
-    // swing direction decides: turning counter-clockwise seen from above
-    // (right to left) is a right-hander's forehand, whichever face hits.
+    // swing direction decides: the shaft turning counter-clockwise seen from
+    // above (right to left) is a right-hander's forehand, whichever face hits.
     const shaft = new THREE.Vector3(0, 1, 0).applyQuaternion(s.q);
-    const type = shaft.y > this.opts.smashShaftUp ? 'smash' : s.yaw * handedSign >= 0 ? 'forehand' : 'backhand';
+    const type = shaft.y > this.opts.smashShaftUp ? 'smash' : s.turn * handedSign >= 0 ? 'forehand' : 'backhand';
     // Racket face normal at contact, taken on the side facing the net.
     const n = new THREE.Vector3(0, 0, 1).applyQuaternion(s.q);
     if (n.z > 0) n.negate();
@@ -166,7 +159,7 @@ export class SwingDetector {
     const faceYaw = Math.atan2(-n.x, -n.z) / D2R;                             // + towards the left
     const swing = {
       t: s.tPeak, detectedAt: t, speed: s.peak, speedDeg: s.peak / D2R, type,
-      faceTilt, faceYaw, lift: s.n ? s.lift / s.n : 0, shaftUp: shaft.y,
+      faceTilt, faceYaw, lift: s.n ? s.lift / s.n : 0, shaftUp: shaft.y, turnDeg: s.turn / D2R,
       hasOrientation: this.pose.hasOrientation,
     };
     this.onSwing?.(swing);

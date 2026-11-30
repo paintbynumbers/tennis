@@ -1,5 +1,5 @@
-// Unit check of the racket pose and swing detector. Phone data is generated
-// from a known racket motion: gyro rates and gravity as a real phone reports them.
+// Unit check of the racket pose and swing detector. Phone data (orientation
+// angles, gyro rates, gravity) is generated from a known racket motion.
 import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three.module.min.js';
 import { RacketPose, SwingDetector } from '../public/js/racket.js';
@@ -11,6 +11,14 @@ const ready = (face) => {
   const x = new THREE.Vector3(0, face === 'A' ? 1 : -1, 0), y = new THREE.Vector3(0, 0, -1);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, new THREE.Vector3().crossVectors(x, y)));
 };
+
+// World (x east, y up, z south) -> earth (x east, y north, z up), then W3C angles (Z-X'-Y'').
+const C = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+  new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)));
+function orientOf(q) {
+  const e = new THREE.Euler().setFromQuaternion(C.clone().multiply(q), 'ZXY');
+  return [e.z * R2D, e.x * R2D, e.y * R2D];
+}
 
 function sampleFrom(qPrev, q, t, lift = 0) {
   const dq = qPrev.clone().conjugate().multiply(q);           // body-frame rotation over one step
@@ -24,7 +32,7 @@ function sampleFrom(qPrev, q, t, lift = 0) {
     seq: 0, t: t * 1000,
     acc: acc.toArray(), accG: acc.clone().addScaledVector(up, 9.81).toArray(),
     rot: [w[2] * R2D, w[0] * R2D, w[1] * R2D],                // alpha (z), beta (x), gamma (y)
-    orient: [NaN, NaN, NaN], interval: 16,
+    orient: orientOf(q), interval: 16,
   };
 }
 
