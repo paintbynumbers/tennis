@@ -10,8 +10,10 @@ the server only relays the connection setup (SDP and ICE candidates).
   feeds balls, the player moves to the ball on their own, and the phone swing hits it.
   Racket speed sets ball speed, timing (early or late) and the racket face direction
   set the aim, the face tilt sets the depth, and an upward swing adds topspin.
-  Spin: a low-to-high swing gives topspin, a level swing is flat, and an open racket
-  face (tilted back past 8 degrees) gives slice. The camera can be third or first
+  Spin: a low-to-high swing or a slightly closed face gives topspin, a level swing is
+  flat, and a clearly open face (tilted back past about 12 degrees) on a fast swing gives
+  slice. A slower swing (under about 630 deg/s) with the face open past 15 degrees is a
+  lob. Drives and smashes get a few degrees of help over the net. The camera can be third or first
   person (key V). The last swing's numbers are shown at the top right for tuning. The ball machine can
   send groundstrokes, high balls (to smash) or a mix.
 - `public/js/racket.js`: racket pose from the phone's orientation angles, calibration,
