@@ -79,6 +79,10 @@ export function connectPhone({ qrEl, urlEl, onStatus = () => {}, onMotion = () =
     onMotion(s, performance.now());
   });
 
+  // Close the relay socket when the page goes away, so the relay frees the room
+  // right away instead of counting it against this network's room limit.
+  addEventListener('pagehide', () => { sig.close(); link.pc?.close(); });
+
   const send = (msg) => link.send('control', JSON.stringify(msg));
   return { stats, send, link };
 }
