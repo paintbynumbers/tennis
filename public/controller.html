@@ -19,6 +19,7 @@
   button { appearance: none; border: 0; border-radius: 999px; background: var(--accent); color: #10261c;
     font: inherit; font-weight: 700; font-size: 18px; padding: 18px 36px; min-width: 240px; }
   button:disabled { opacity: .4; }
+  #cal { background: #6fd3ff; min-width: 240px; }
   dl { display: grid; grid-template-columns: auto auto; gap: 4px 16px; margin: 0; font-variant-numeric: tabular-nums; }
   dt { color: var(--muted); text-align: right; } dd { margin: 0; text-align: left; }
   .hint { color: var(--muted); font-size: 14px; max-width: 320px; }
@@ -29,12 +30,13 @@
   <h1>🎾 Racket</h1>
   <div id="status">Connecting…</div>
   <button id="go">Start</button>
+  <button id="cal" hidden>Calibrate</button>
   <dl>
     <dt>Link</dt><dd id="link">–</dd>
     <dt>Samples/s</dt><dd id="rate">–</dd>
     <dt>Latency</dt><dd id="lat">–</dd>
   </dl>
-  <p class="hint">Hold the phone like a racket handle, screen facing your palm side. Keep this page open while you play.</p>
+  <p class="hint">Hold the phone like a racket handle: top of the phone pointing at the game screen, phone on its edge. Hold still there and tap Calibrate. Keep this page open while you play.</p>
 </main>
 <script type="module">
 import { config } from './js/config.js';
@@ -88,6 +90,11 @@ function describeRoute(r) {
   return 'direct (local network)';
 }
 
+$('cal').addEventListener('click', () => {
+  link.send('control', JSON.stringify({ type: 'calibrate' }));
+  if (navigator.vibrate) navigator.vibrate(20);
+});
+
 // ---- Motion ----
 let seq = 0;
 let orient = [NaN, NaN, NaN];
@@ -111,18 +118,34 @@ function onMotion(e) {
   }));
 }
 
-// Synthetic motion for testing without a phone: a swing every 2 seconds.
+// Synthetic motion for testing without a phone: a forehand every 2 seconds.
+// The phone is on its edge (gamma -90), top pointing forward; the swing turns
+// it about the vertical axis from pointing backwards to pointing forwards.
 function startSim() {
   const t0 = performance.now();
+  let lastAlpha = 0;
   setInterval(() => {
     const t = (performance.now() - t0) / 1000;
     const phase = t % 2;
-    const swing = phase < 0.3 ? Math.sin((phase / 0.3) * Math.PI) : 0;
-    onOrientation({ alpha: 0, beta: 10 + 60 * swing, gamma: 0 });
+    let alpha, rate, lift = 0;
+    if (phase < 0.3) {            // swing: alpha -180 -> 0, fastest at -90 (contact)
+      const f = phase / 0.3;
+      alpha = -180 + 180 * (1 - Math.cos(Math.PI * f)) / 2;
+      rate = (180 * Math.PI / 2 / 0.3) * Math.sin(Math.PI * f);
+      lift = 4 * Math.sin(Math.PI * f);
+    } else if (phase < 1.0) {     // hold the follow-through
+      alpha = 0; rate = 0;
+    } else {                      // slow take-back
+      const f = Math.min((phase - 1.0) / 0.9, 1);
+      alpha = -180 * f; rate = -200 * (f < 1 ? 1 : 0);
+    }
+    lastAlpha = alpha;
+    onOrientation({ alpha, beta: 0, gamma: -90 });
+    // Device x points up in this pose, so the vertical rotation is beta (about x), lift is +x.
     onMotion({
-      acceleration: { x: 25 * swing, y: 2 * Math.sin(t * 3), z: 0.3 },
-      accelerationIncludingGravity: { x: 25 * swing, y: 9.8, z: 0.3 },
-      rotationRate: { alpha: 900 * swing, beta: 50 * swing, gamma: 20 },
+      acceleration: { x: lift, y: 0, z: 0 },
+      accelerationIncludingGravity: { x: lift + 9.8, y: 0, z: 0 },
+      rotationRate: { alpha: 0, beta: rate, gamma: 0 },
       interval: 16,
     });
   }, 16);
@@ -160,6 +183,7 @@ $('go').addEventListener('click', async () => {
   streaming = true;
   keepAwake();
   $('go').textContent = 'Streaming';
+  $('cal').hidden = false;
   $('go').disabled = true;
   setStatus(connected ? 'Connected. Swing away!' : 'Motion on. Waiting for the game screen…');
   link.send('control', JSON.stringify({ type: 'hello', ua: navigator.userAgent, streaming, sim }));

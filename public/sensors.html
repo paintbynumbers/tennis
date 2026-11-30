@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone Tennis sensors</title>
+<style>
+  :root { color-scheme: dark; --bg: #0c2a20; --panel: #123829; --fg: #f3f7f2; --muted: #9fc3b4;
+    --accent: #d7f34a; --acc2: #6fd3ff; --bad: #ff8a7a; --line: #24533f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 16px;
+    grid-template-columns: 300px 1fr; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 24px; }
+  .sub { color: var(--muted); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+  h2 { margin: 0 0 10px; font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  #qr { background: #fff; border-radius: 10px; padding: 12px; display: grid; place-items: center; }
+  #qr img, #qr svg { width: 100%; height: auto; display: block; image-rendering: pixelated; }
+  #url { word-break: break-all; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  #url a { color: inherit; }
+  .status { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-top: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.on { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .dot.bad { background: var(--bad); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-variant-numeric: tabular-nums; }
+  dt { color: var(--muted); } dd { margin: 0; }
+  canvas { width: 100%; height: 220px; display: block; background: #0a2219; border-radius: 8px; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 6px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
+  #swings { font-size: 32px; font-weight: 700; color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🎾 Phone Tennis</h1>
+    <span class="sub">Sensor check: raw motion stream from the phone · <a href="./" style="color:inherit">back to practice</a></span>
+  </header>
+
+  <section>
+    <h2>Connect your phone</h2>
+    <div id="qr" aria-label="QR code for the phone controller"></div>
+    <div id="url"></div>
+    <div class="status"><span class="dot" id="dot"></span><span id="status">Reaching the relay…</span></div>
+  </section>
+
+  <section>
+    <h2>Live motion</h2>
+    <canvas id="plot" width="1200" height="440"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--accent)"></i>Acceleration |a| (m/s², 0 to 40)</span>
+      <span><i style="background:var(--acc2)"></i>Rotation rate |ω| (°/s, 0 to 1500)</span>
+    </div>
+    <div class="grid2">
+      <dl>
+        <dt>Link</dt><dd id="route">–</dd>
+        <dt>Samples/s</dt><dd id="rate">–</dd>
+        <dt>Dropped</dt><dd id="loss">–</dd>
+        <dt>Latency</dt><dd id="lat">–</dd>
+      </dl>
+      <dl>
+        <dt>Accel</dt><dd id="acc">–</dd>
+        <dt>Gravity</dt><dd id="accg">–</dd>
+        <dt>Rotation</dt><dd id="rot">–</dd>
+        <dt>Orientation</dt><dd id="ori">–</dd>
+      </dl>
+      <div>
+        <div style="color:var(--muted)">Swings seen (rough)</div>
+        <div id="swings">0</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="./vendor/qrcode.js"></script>
+<script type="module">
+import { connectPhone, routeLabel } from './js/host.js';
+
+const $ = (id) => document.getElementById(id);
+function setStatus(text, state) { $('status').textContent = text; $('dot').className = `dot ${state || ''}`; }
+
+const HISTORY = 300; // ~5 s at 60 Hz
+const accHist = new Float32Array(HISTORY);
+const rotHist = new Float32Array(HISTORY);
+let head = 0, perSecond = 0, latest = null, swingCooldown = 0, swings = 0;
+const mag = (v) => Math.hypot(...v.map((x) => (Number.isFinite(x) ? x : 0)));
+
+const phone = connectPhone({
+  qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
+  onMotion: (s) => {
+    perSecond++;
+    latest = s;
+    const a = mag(s.acc), w = mag(s.rot);
+    accHist[head] = a; rotHist[head] = w; head = (head + 1) % HISTORY;
+    if (swingCooldown <= 0 && w > 400 && a > 12) { swings++; swingCooldown = 30; $('swings').textContent = swings; phone.send({ type: 'buzz', ms: 40 }); }
+    swingCooldown--;
+  },
+});
+window.__stats = phone.stats;
+
+setInterval(() => {
+  const st = phone.stats;
+  $('rate').textContent = String(perSecond);
+  perSecond = 0;
+  const total = st.samples + st.dropped;
+  $('loss').textContent = total ? `${st.dropped} (${((st.dropped / total) * 100).toFixed(1)}%)` : '–';
+  $('route').textContent = st.connected ? routeLabel(st.route) : '–';
+  if (st.rtt != null) $('lat').textContent = `${(st.rtt / 2).toFixed(1)} ms one way (${st.rtt.toFixed(1)} ms round trip)`;
+}, 1000);
+
+const fmt = (v) => v.map((x) => (Number.isFinite(x) ? x.toFixed(1).padStart(6) : '  n/a')).join(' ');
+const canvas = $('plot');
+const ctx = canvas.getContext('2d');
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = '#1d4636'; ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(0, (H * i) / 4); ctx.lineTo(W, (H * i) / 4); ctx.stroke(); }
+  const line = (hist, max, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.beginPath();
+    for (let i = 0; i < HISTORY; i++) {
+      const v = hist[(head + i) % HISTORY];
+      const x = (i / (HISTORY - 1)) * W, y = H - Math.min(v / max, 1) * (H - 6) - 3;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  };
+  line(accHist, 40, '#d7f34a');
+  line(rotHist, 1500, '#6fd3ff');
+  if (latest) {
+    $('acc').textContent = fmt(latest.acc);
+    $('accg').textContent = fmt(latest.accG);
+    $('rot').textContent = fmt(latest.rot);
+    $('ori').textContent = fmt(latest.orient);
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>

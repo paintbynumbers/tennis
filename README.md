@@ -4,31 +4,45 @@ A 3D tennis game in the browser. A phone joins by QR code and becomes the racket
 All motion and game data travels phone to desktop over a WebRTC data channel;
 the server only relays the connection setup (SDP and ICE candidates).
 
-## Status: step 1 of 4 (pairing and motion stream)
+## Status: step 2 of 4 (swings on a practice court)
 
-- `public/index.html`: the game screen. Shows a QR code, then live motion graphs,
-  sample rate, dropped samples, latency and which network path WebRTC chose.
+- `public/index.html` + `public/js/practice.js`: the practice court. A ball machine
+  feeds balls, the player moves to the ball on their own, and the phone swing hits it.
+  Racket speed sets ball speed, timing (early or late) and the racket face direction
+  set the aim, the face tilt sets the depth, and an upward swing adds topspin.
+  The last swing's numbers are shown at the top right for tuning.
+- `public/js/racket.js`: phone orientation to racket pose (with calibration) and the
+  swing detector. Tuning values sit at the top of `practice.js` (`TUNE`) and in
+  `SWING_DEFAULTS`.
+- `public/js/physics.js`: ball flight with gravity, drag, spin (Magnus), bounces, net.
+- `public/sensors.html`: the step 1 page, raw motion graphs and connection details.
 - `public/controller.html`: the phone page. Asks for motion permission (iPhone needs
-  a tap) and streams accelerometer, gyroscope and orientation at the sensor rate
-  (about 60 per second). Keeps the screen awake while playing.
-- `public/js/rtc.js`: WebRTC link. Two data channels: `motion` (unordered, no
-  retransmits, so a late sample is dropped instead of delaying newer ones) and
-  `control` (reliable, for pings and game events).
-- `public/js/config.js`: signaling URL and ICE servers. STUN by default; TURN can be
-  added there and is only used when a direct route fails.
+  a tap), streams accelerometer, gyroscope and orientation (about 60 per second), and
+  has a Calibrate button. Keeps the screen awake while playing.
+- `public/js/host.js`, `rtc.js`, `signaling.js`: QR pairing and the WebRTC link. Two
+  data channels: `motion` (unordered, no retransmits, so a late sample is dropped instead
+  of delaying newer ones) and `control` (reliable: pings, calibration, vibration).
+- `public/js/config.js`: relay URL and ICE servers. STUN by default; TURN can be added
+  there and is only used when a direct route fails.
 - `dev-server/server.js`: local static server plus a stand-in for the room relay.
 - Signaling online uses the hockey game's Cloudflare room relay
   (`wss://ilmakiekko-relay.paintbynumbers.workers.dev`, source in paintbynumbers/ilmakiekko
   `tools/relay/worker.js`). The desktop page creates an unlisted room and puts its
-  6-letter code in the QR link; the phone joins with it. Protocol notes are at the top of
-  `public/js/signaling.js`. Add `?relay=wss://...` to the page URL to use another relay.
+  6-letter code in the QR link; the phone joins with it. Add `?relay=wss://...` to the
+  page URL to use another relay.
+
+### Holding the phone
+
+Like a racket handle: top of the phone pointing at the game screen, phone on its edge.
+Hold it there and press Calibrate (phone or desktop, key C). Recalibrate if the racket
+on screen drifts.
 
 ## Run it locally
 
 ```
 npm install
 npm run dev          # http://localhost:8080
-npm test             # headless end-to-end test with a simulated phone
+npm test             # swing unit test + headless end-to-end test with a simulated phone
 ```
 
 Open `http://localhost:8080/controller.html?room=<code>&sim` in a second tab to

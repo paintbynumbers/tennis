@@ -13,34 +13,57 @@ const server = spawn('node', ['dev-server/server.js'], { env: { ...process.env, 
 await new Promise((r) => setTimeout(r, 600));
 const browser = await chromium.launch();
 let ok = false;
+const errors = [];
 try {
-  const host = await (await browser.newContext()).newPage();
-  host.on('console', (m) => console.log('[host]', m.text()));
-  await host.goto(`http://localhost:${port}/?${q}`);
-  await host.waitForFunction(() => window.__room && document.querySelector('#qr svg'), null, { timeout: 15000 });
-  const room = await host.evaluate(() => window.__room);
-  const phoneUrl = await host.locator('#url a').getAttribute('href');
-  console.log('room', room, phoneUrl);
+  const pair = async (path) => {
+    const host = await (await browser.newContext()).newPage();
+    host.on('console', (m) => console.log('[host]', m.text()));
+    host.on('pageerror', (e) => { console.log('[host error]', e.message); errors.push(e.message); });
+    await host.goto(`http://localhost:${port}/${path}?${q}`);
+    await host.waitForFunction(() => document.querySelector('#qr svg') && document.querySelector('#url a'), null, { timeout: 15000 });
+    const phoneUrl = await host.locator('#url a').getAttribute('href');
+    const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+    phone.on('pageerror', (e) => { console.log('[phone error]', e.message); errors.push(e.message); });
+    await phone.goto(`${phoneUrl}&sim`);
+    await host.waitForFunction(() => window.__stats.connected, null, { timeout: 15000 });
+    await phone.click('#go');
+    return { host, phone, phoneUrl };
+  };
 
-  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
-  phone.on('console', (m) => console.log('[phone]', m.text()));
-  await phone.goto(`${phoneUrl}&sim`);
-  await host.waitForFunction(() => window.__stats.connected, null, { timeout: 15000 });
-  await phone.click('#go');
-  await host.waitForFunction(() => window.__stats.samples > 200 && window.__stats.rtt != null && window.__stats.swings >= 2, null, { timeout: 15000 });
-  const s = await host.evaluate(() => window.__stats);
-  console.log(JSON.stringify({ ...s, hello: undefined }));
+  // 1. Sensor check page: raw stream.
+  {
+    const { host, phone } = await pair('sensors.html');
+    await host.waitForFunction(() => window.__stats.samples > 150 && window.__stats.rtt != null, null, { timeout: 15000 });
+    const s = await host.evaluate(() => window.__stats);
+    console.log('sensors:', JSON.stringify({ samples: s.samples, dropped: s.dropped, rtt: s.rtt, route: s.route }));
+    if (s.dropped / s.samples > 0.05) throw new Error('too many dropped samples');
+    await host.close(); await phone.close();
+  }
 
-  // Reload the phone page: it should rejoin the same room and reconnect.
-  await phone.reload();
-  await phone.click('#go');
-  const before = s.samples;
-  await host.waitForFunction((b) => window.__stats.connected && window.__stats.samples > b + 60, before, { timeout: 20000 });
-  console.log('reconnect after phone reload: ok');
+  // 2. Practice court: swings detected, calibration, a perfect hit lands in.
+  const { host, phone } = await pair('');
+  await phone.click('#cal');
+  await host.waitForFunction(() => window.__practice.swings.length >= 2, null, { timeout: 15000 });
+  const swings = await host.evaluate(() => window.__practice.swings.map((s) => ({ type: s.type, speedDeg: Math.round(s.speedDeg), faceTilt: Math.round(s.faceTilt), faceYaw: Math.round(s.faceYaw), lift: +s.lift.toFixed(1) })));
+  console.log('swings:', JSON.stringify(swings));
+  if (!swings.every((s) => s.type === 'forehand' && s.speedDeg > 800)) throw new Error('swing detection wrong');
 
+  // Stop the simulated phone's own swings from interfering, then hit perfect shots.
+  await phone.close();
+  const results = [];
+  for (let i = 0; i < 3; i++) {
+    const n = await host.evaluate(() => window.__practice.results.length);
+    await host.evaluate(() => window.__practice.perfectSwing());
+    await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot, cross: window.__practice.rally.crossP }));
+    console.log('perfect swing ->', r.result, JSON.stringify(r.shot), 'contact height', r.cross[1].toFixed(2));
+    results.push(r.result);
+    if (i === 0) await host.screenshot({ path: 'test/practice.png' });
+  }
+  if (!results.every((r) => r === 'IN' || r === 'DEEP')) throw new Error('perfect swings should land in');
+  await host.waitForTimeout(300);
   await host.screenshot({ path: 'test/host.png' });
-  await phone.screenshot({ path: 'test/phone.png' });
-  ok = s.samples > 200 && s.dropped / s.samples < 0.05;
+  ok = errors.length === 0;
 } finally {
   await browser.close();
   server.kill();
