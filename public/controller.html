@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0f3d2e">
+<title>Racket</title>
+<style>
+  :root { color-scheme: dark; --bg: #0f3d2e; --fg: #f3f7f2; --muted: #9fc3b4; --accent: #d7f34a; --bad: #ff8a7a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+  main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 20px; padding: 24px 16px; text-align: center; }
+  h1 { margin: 0; font-size: 22px; font-weight: 650; }
+  #status { color: var(--muted); min-height: 1.4em; }
+  #status.bad { color: var(--bad); }
+  button { appearance: none; border: 0; border-radius: 999px; background: var(--accent); color: #10261c;
+    font: inherit; font-weight: 700; font-size: 18px; padding: 18px 36px; min-width: 240px; }
+  button:disabled { opacity: .4; }
+  dl { display: grid; grid-template-columns: auto auto; gap: 4px 16px; margin: 0; font-variant-numeric: tabular-nums; }
+  dt { color: var(--muted); text-align: right; } dd { margin: 0; text-align: left; }
+  .hint { color: var(--muted); font-size: 14px; max-width: 320px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎾 Racket</h1>
+  <div id="status">Connecting…</div>
+  <button id="go">Start</button>
+  <dl>
+    <dt>Link</dt><dd id="link">–</dd>
+    <dt>Samples/s</dt><dd id="rate">–</dd>
+    <dt>Latency</dt><dd id="lat">–</dd>
+  </dl>
+  <p class="hint">Hold the phone like a racket handle, screen facing your palm side. Keep this page open while you play.</p>
+</main>
+<script type="module">
+import { config } from './js/config.js';
+import { Signaling } from './js/signaling.js';
+import { PeerLink } from './js/rtc.js';
+import { encodeMotion, vec3 } from './js/motion.js';
+
+const params = new URLSearchParams(location.search);
+const room = params.get('room');
+const sim = params.has('sim');
+const $ = (id) => document.getElementById(id);
+const setStatus = (text, bad = false) => { $('status').textContent = text; $('status').classList.toggle('bad', bad); };
+
+if (!room) {
+  setStatus('Scan the QR code on the game screen to connect.', true);
+  $('go').disabled = true;
+  throw new Error('no room');
+}
+
+const sig = new Signaling(config.relayUrl, 'controller', room);
+sig.addEventListener('error', (e) => {
+  const why = { gone: 'This game screen is gone. Scan the new QR code on the screen.', full: 'Another phone is already connected. Retrying…',
+    password: 'The room is locked.', bad: 'The relay refused the request.' }[e.detail.reason] || `Relay error: ${e.detail.reason}`;
+  if (!connected) setStatus(why, true);
+});
+const link = new PeerLink(sig, 'controller');
+let connected = false;
+let streaming = false;
+
+link.addEventListener('open', async () => {
+  connected = true;
+  setStatus(streaming ? 'Connected. Swing away!' : 'Connected. Tap Start to enable motion.');
+  link.send('control', JSON.stringify({ type: 'hello', ua: navigator.userAgent, streaming, sim }));
+  const r = await link.routeType();
+  $('link').textContent = r ? describeRoute(r) : 'connected';
+});
+link.addEventListener('state', (e) => {
+  if (e.detail === 'disconnected' || e.detail === 'failed') { connected = false; setStatus('Connection lost, reconnecting…', true); $('link').textContent = e.detail; }
+});
+link.addEventListener('peer-left', () => { connected = false; setStatus('Game screen closed. Waiting for it to come back…', true); });
+link.addEventListener('control', (e) => {
+  const msg = JSON.parse(e.detail);
+  if (msg.type === 'ping') link.send('control', JSON.stringify({ type: 'pong', t: msg.t }));
+  if (msg.type === 'latency') $('lat').textContent = `${msg.ms.toFixed(1)} ms`;
+  if (msg.type === 'buzz' && navigator.vibrate) navigator.vibrate(msg.ms || 30);
+});
+
+function describeRoute(r) {
+  if (r.local === 'relay' || r.remote === 'relay') return 'via TURN relay';
+  if (r.local === 'srflx' || r.remote === 'srflx' || r.local === 'prflx' || r.remote === 'prflx') return 'direct (via STUN)';
+  return 'direct (local network)';
+}
+
+// ---- Motion ----
+let seq = 0;
+let orient = [NaN, NaN, NaN];
+let count = 0;
+let total = 0;
+
+function onOrientation(e) { orient = [e.alpha, e.beta, e.gamma].map((v) => (v == null ? NaN : v)); }
+
+function onMotion(e) {
+  count++;
+  total++;
+  if (!connected) return;
+  link.send('motion', encodeMotion({
+    seq: seq++,
+    t: performance.now(),
+    acc: vec3(e.acceleration, ['x', 'y', 'z']),
+    accG: vec3(e.accelerationIncludingGravity, ['x', 'y', 'z']),
+    rot: vec3(e.rotationRate, ['alpha', 'beta', 'gamma']),
+    orient,
+    interval: e.interval ?? NaN,
+  }));
+}
+
+// Synthetic motion for testing without a phone: a swing every 2 seconds.
+function startSim() {
+  const t0 = performance.now();
+  setInterval(() => {
+    const t = (performance.now() - t0) / 1000;
+    const phase = t % 2;
+    const swing = phase < 0.3 ? Math.sin((phase / 0.3) * Math.PI) : 0;
+    onOrientation({ alpha: 0, beta: 10 + 60 * swing, gamma: 0 });
+    onMotion({
+      acceleration: { x: 25 * swing, y: 2 * Math.sin(t * 3), z: 0.3 },
+      accelerationIncludingGravity: { x: 25 * swing, y: 9.8, z: 0.3 },
+      rotationRate: { alpha: 900 * swing, beta: 50 * swing, gamma: 20 },
+      interval: 16,
+    });
+  }, 16);
+}
+
+setInterval(() => { $('rate').textContent = String(count); count = 0; }, 1000);
+
+async function requestPermission() {
+  // iOS 13+ requires an explicit permission prompt from a user tap.
+  const asks = [];
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') asks.push(DeviceMotionEvent.requestPermission());
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') asks.push(DeviceOrientationEvent.requestPermission());
+  const results = await Promise.all(asks);
+  return results.every((r) => r === 'granted');
+}
+
+let wakeLock = null;
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* not supported or denied */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && streaming) keepAwake(); });
+
+$('go').addEventListener('click', async () => {
+  if (streaming) return;
+  if (sim) {
+    startSim();
+  } else {
+    if (!window.isSecureContext) { setStatus('Motion sensors need HTTPS. Open this page over https://', true); return; }
+    let ok = false;
+    try { ok = await requestPermission(); } catch (err) { ok = false; }
+    if (!ok) { setStatus('Motion access was denied. Allow it in browser settings and reload.', true); return; }
+    window.addEventListener('devicemotion', onMotion);
+    window.addEventListener('deviceorientation', onOrientation);
+  }
+  streaming = true;
+  keepAwake();
+  $('go').textContent = 'Streaming';
+  $('go').disabled = true;
+  setStatus(connected ? 'Connected. Swing away!' : 'Motion on. Waiting for the game screen…');
+  link.send('control', JSON.stringify({ type: 'hello', ua: navigator.userAgent, streaming, sim }));
+  // If no samples arrive the device has no motion sensors (e.g. a laptop).
+  setTimeout(() => { if (total === 0 && !sim) setStatus('No motion data from this device. Is it a phone?', true); }, 2000);
+});
+</script>
+</body>
+</html>

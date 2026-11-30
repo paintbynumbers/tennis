@@ -1,0 +1,17 @@
+{
+  "name": "phone-tennis",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "node dev-server/server.js",
+    "test": "node test/e2e.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "qrcode-generator": "^1.4.4",
+    "ws": "^8.23.1"
+  },
+  "type": "module"
+}
