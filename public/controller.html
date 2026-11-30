@@ -31,6 +31,7 @@
   <div id="status">Connecting…</div>
   <button id="go">Start</button>
   <button id="cal" hidden>Calibrate</button>
+  <label class="hint" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sound" checked> Hit sound on the phone</label>
   <dl>
     <dt>Link</dt><dd id="link">–</dd>
     <dt>Samples/s</dt><dd id="rate">–</dd>
@@ -81,7 +82,7 @@ link.addEventListener('control', (e) => {
   const msg = JSON.parse(e.detail);
   if (msg.type === 'ping') link.send('control', JSON.stringify({ type: 'pong', t: msg.t }));
   if (msg.type === 'latency') $('lat').textContent = `${msg.ms.toFixed(1)} ms`;
-  if (msg.type === 'buzz' && navigator.vibrate) navigator.vibrate(msg.ms || 30);
+  if (msg.type === 'buzz') { haptic(msg.ms || 30); if (msg.kind === 'hit') hitSound(); }
 });
 
 function describeRoute(r) {
@@ -92,8 +93,51 @@ function describeRoute(r) {
 
 $('cal').addEventListener('click', () => {
   link.send('control', JSON.stringify({ type: 'calibrate' }));
-  if (navigator.vibrate) navigator.vibrate(20);
+  haptic(20);
 });
+
+// ---- Feedback on contact ----
+// Android: the Vibration API. iPhone Safari has no Vibration API, but toggling
+// a native switch control (iOS 18+) gives a short haptic tick, so a hidden
+// switch is toggled instead. A short "pock" sound plays on every hit as well.
+const hapticSwitch = (() => {
+  const label = document.createElement('label');
+  label.style.cssText = 'position:fixed;left:-100px;top:0;opacity:0;pointer-events:none';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.setAttribute('switch', '');
+  label.append(input);
+  document.body.append(label);
+  return label;
+})();
+function haptic(ms) {
+  if (typeof navigator.vibrate === 'function') { navigator.vibrate(ms); return; }
+  try { hapticSwitch.click(); } catch { /* not supported */ }
+}
+
+let audio = null;
+function unlockAudio() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch { audio = null; }
+}
+function hitSound() {
+  if (!audio || !$('sound').checked) return;
+  const t = audio.currentTime;
+  const len = Math.floor(audio.sampleRate * 0.06);
+  const buf = audio.createBuffer(1, len, audio.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.12));
+  const src = audio.createBufferSource();
+  src.buffer = buf;
+  const band = audio.createBiquadFilter();
+  band.type = 'bandpass'; band.frequency.value = 1400; band.Q.value = 1.2;
+  const gain = audio.createGain();
+  gain.gain.value = 0.9;
+  src.connect(band).connect(gain).connect(audio.destination);
+  src.start(t);
+}
 
 // ---- Motion ----
 let seq = 0;
@@ -169,6 +213,7 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && streaming) keepAwake(); });
 
 $('go').addEventListener('click', async () => {
+  unlockAudio();
   if (streaming) return;
   if (sim) {
     startSim();

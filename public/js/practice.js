@@ -325,7 +325,10 @@ function hitBall(s, dt) {
   }
   const spinOf = (dir) => spinFor(dir, topspin);
   let shotSpeed = speed;
-  const neutral = solveElevation(from, heading, speed, spinOf, smash ? TUNE.smashDist : TUNE.targetDist, -35, 40);
+  const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
+  let neutral = solveElevation(from, heading, speed, spinOf, smash ? TUNE.smashDist : TUNE.targetDist, -35, 40);
+  // A neutral swing always clears the net (e.g. a smash close to the net aims a little longer).
+  for (let k = 0; k < 40 && netFrom(neutral); k++) neutral += 0.5;
   let elev = neutral;
   if (smash) elev += tilt * TUNE.smashFaceDepth;
   else {
@@ -338,13 +341,12 @@ function hitBall(s, dt) {
     // A face closed past ~10 degrees drives the ball down hard: topspin can't save a badly closed face.
     elev += Math.min(0, tilt + TUNE.closedSafe) * TUNE.closedDepth;
     elev = Math.min(elev, TUNE.maxLaunch);
-    // Help near misses over the net: a ball that would clip the tape gets lifted,
-    // but only if a small lift is enough. Clearly bad swings still find the net.
-    const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
-    if (netFrom(elev)) {
-      for (let lift = 0.25; lift <= TUNE.netAssist; lift += 0.25) {
-        if (!netFrom(elev + lift)) { elev += lift; break; }
-      }
+  }
+  // Help near misses over the net: a ball that would clip the tape gets lifted,
+  // but only if a small lift is enough. Clearly bad swings still find the net.
+  if (netFrom(elev)) {
+    for (let lift = 0.25; lift <= TUNE.netAssist; lift += 0.25) {
+      if (!netFrom(elev + lift)) { elev += lift; break; }
     }
   }
   // A higher ball is hit with less pace (the open face and the upward brush
@@ -358,7 +360,7 @@ function hitBall(s, dt) {
   rally.from = from.map((v) => +v.toFixed(2));
   session.hits++;
   updateSession();
-  phone.send({ type: 'buzz', ms: 35 });
+  phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
   $('h-timing').textContent = Math.abs(dt) < 0.03 ? 'perfect' : dt < 0 ? `${(-dt * 1000).toFixed(0)} ms early` : `${(dt * 1000).toFixed(0)} ms late`;
   $('h-ball').textContent = `${(shotSpeed * 3.6).toFixed(0)} km/h`;
   if (high) $('h-type').textContent = `${s.type}, high ball`;
