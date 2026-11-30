@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { connectPhone } from './host.js';
 import { RacketPose, SwingDetector } from './racket.js';
+import { tuningSpec, setupTuning } from './tuning.js';
 import { COURT, BALL_RADIUS, newBall, step, solveElevation, velocity, spinFor, predictBounce } from './physics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -28,11 +29,24 @@ const TUNE = {
   sliceFrom: 12,          // degrees of open face before it starts adding backspin
   slicePerDeg: 14,        // rad/s of backspin per degree of open face beyond that
   closedTopspin: 8,       // rad/s of extra topspin per degree of closed face (brushing up the back of the ball)
-  netAssist: 4,           // degrees a drive may be lifted to clear the net
+  closedSafe: 10,         // degrees of closed face that topspin absorbs
+  closedDepth: 0.3,       // extra degrees down per degree closed beyond that
+  netAssist: 1.25,        // a ball that clears the net with this much more lift (degrees) is helped over
   lobTilt: 15,            // open face beyond this on a slow swing = lob
   lobMaxSpeed: 11,        // rad/s (~630 deg/s): faster open-face swings are slices
   lobDist: 19,            // m from contact to bounce for a lob
   highShare: 0.35,        // share of high balls in the "mix" setting
+  driveBase: 14,          // m/s ball speed from a minimum swing (7 rad/s)
+  drivePerRad: 1.25,      // m/s more per rad/s of racket speed
+  smashBase: 18,          // m/s smash speed from a minimum swing
+  smashPerRad: 1.4,       // m/s more per rad/s on a smash
+  smashSpin: 40,          // rad/s topspin on a smash
+  topspinBase: 140,       // rad/s topspin of a level swing with a neutral face
+  liftSpin: 30,           // rad/s topspin per m/s² of upward racket acceleration
+  lobSpeedBase: 18,       // m/s lob speed from a very slow swing (5 rad/s)
+  lobSpeedPerRad: 0.8,    // m/s more per rad/s on a lob
+  lobSpin: 80,            // rad/s topspin on a lob
+  maxAim: 28,             // degrees: widest sideways aim
   machine: [
     { speed: 15, spin: 80, every: 3.6 },
     { speed: 19, spin: 120, every: 3.2 },
@@ -148,6 +162,7 @@ const pose = new RacketPose();
 let handed = store.get('tennis.hand', 'right');
 $('hand').value = handed;
 const detector = new SwingDetector(pose, (s) => onSwing(s), { handed });
+const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts));
 
 function setStatus(text, state) {
   $('status').textContent = text;
@@ -185,12 +200,12 @@ let rally = null;           // { phase: 'incoming'|'outgoing', ... }
 let nextFeed = 1.5;         // seconds until the machine fires
 const session = { balls: 0, hits: 0, in: 0, streak: 0 };
 window.__stats = phone.stats;
-const debug = window.__practice = { swings: [], results: [], pose, detector, session, get rally() { return rally; } };
+const debug = window.__practice = { TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
 
 $('pause').onclick = () => togglePause();
 function togglePause() { paused = !paused; $('pause').firstChild.textContent = paused ? 'Resume ' : 'Pause '; }
 addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'SELECT') return;
+  if (['SELECT', 'INPUT'].includes(e.target.tagName)) return;
   if (e.key === 'c' || e.key === 'C') calibrate();
   if (e.key === 'v' || e.key === 'V') setView(view === 'first' ? 'third' : 'first');
   if (e.key === ' ') { e.preventDefault(); togglePause(); }
@@ -285,14 +300,15 @@ function hitBall(s, dt) {
   const handSign = handed === 'right' ? 1 : -1;
   const smash = s.type === 'smash';
   const fhSign = s.type === 'backhand' ? -1 : 1;
-  const speed = smash ? THREE.MathUtils.clamp(18 + (s.speed - 7) * 1.4, 18, 45) : THREE.MathUtils.clamp(14 + (s.speed - 7) * 1.25, 12, 40);
+  const speed = smash ? THREE.MathUtils.clamp(TUNE.smashBase + (s.speed - 7) * TUNE.smashPerRad, 12, 50)
+    : THREE.MathUtils.clamp(TUNE.driveBase + (s.speed - 7) * TUNE.drivePerRad, 8, 45);
   // Early contact pulls the ball (a right-hander's forehand goes left), late pushes it.
   let heading = -dt * TUNE.timingAim * fhSign * handSign;
   if (s.hasOrientation) heading += s.faceYaw * TUNE.faceAim;
   // A neutral swing aims back into the court: from a wide contact point, towards the middle.
   const fromX = (rally.actualCross ? rally.actualCross.p : ball.p)[0];
   heading += Math.atan2(fromX * (1 - TUNE.aimKeep), smash ? TUNE.smashDist : TUNE.targetDist) * 180 / Math.PI;
-  heading = THREE.MathUtils.clamp(heading, -28, 28);
+  heading = THREE.MathUtils.clamp(heading, -TUNE.maxAim, TUNE.maxAim);
   const from = rally.actualCross ? rally.actualCross.p : [...ball.p];
   from[1] = Math.max(from[1], 0.3);
   const tilt = s.hasOrientation ? s.faceTilt : 0;
@@ -302,17 +318,17 @@ function hitBall(s, dt) {
   // open face (tilted back) adds backspin, so an open face on a fast level or
   // downward swing is a slice.
   let topspin;
-  if (smash) topspin = 40;
-  else if (lob) topspin = 80;
+  if (smash) topspin = TUNE.smashSpin;
+  else if (lob) topspin = TUNE.lobSpin;
   else {
     const open = Math.max(0, tilt - TUNE.sliceFrom), closed = Math.max(0, -tilt - 3);
-    topspin = THREE.MathUtils.clamp(140 + s.lift * 30 + closed * TUNE.closedTopspin - open * TUNE.slicePerDeg, -320, 480);
+    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + s.lift * TUNE.liftSpin + closed * TUNE.closedTopspin - open * TUNE.slicePerDeg, -320, 480);
   }
   const spinOf = (dir) => spinFor(dir, topspin);
   let elev, shotSpeed = speed;
   if (lob) {
     // Highest arc that still reaches the target depth.
-    shotSpeed = THREE.MathUtils.clamp(18 + (s.speed - 5) * 0.8, 18, 23);
+    shotSpeed = THREE.MathUtils.clamp(TUNE.lobSpeedBase + (s.speed - 5) * TUNE.lobSpeedPerRad, 10, 30);
     elev = 40;
     for (let e = 65; e >= 30; e -= 0.5) {
       const r = predictBounce(from, velocity(heading, e, shotSpeed), spinOf(velocity(heading, e, 1)));
@@ -321,14 +337,16 @@ function hitBall(s, dt) {
   } else {
     elev = solveElevation(from, heading, speed, spinOf, smash ? TUNE.smashDist : TUNE.targetDist, -35, 40);
     // Face tilt changes the depth a little (a slice's open face goes into spin instead).
-    const depthTilt = THREE.MathUtils.clamp(tilt, -15, topspin < 0 ? 0 : TUNE.sliceFrom);
+    const depthTilt = THREE.MathUtils.clamp(tilt, -35, topspin < 0 ? 0 : TUNE.sliceFrom);
     elev += depthTilt * (smash ? TUNE.smashFaceDepth : TUNE.faceDepth);
-    // Help drives and smashes over the net: lift a ball that would hit the tape by up to a few degrees.
-    {
-      for (let k = 0; k < TUNE.netAssist * 2; k++) {
-        const r = predictBounce(from, velocity(heading, elev, speed), spinOf(velocity(heading, elev, 1)));
-        if (!r || !r.net) break;
-        elev += 0.5;
+    // A face closed past ~10 degrees drives the ball down hard: topspin can't save a badly closed face.
+    if (!smash) elev += Math.min(0, depthTilt + TUNE.closedSafe) * TUNE.closedDepth;
+    // Help near misses over the net: a ball that would clip the tape gets lifted,
+    // but only if a small lift is enough. Clearly bad swings still find the net.
+    const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
+    if (netFrom(elev)) {
+      for (let lift = 0.25; lift <= TUNE.netAssist; lift += 0.25) {
+        if (!netFrom(elev + lift)) { elev += lift; break; }
       }
     }
   }
@@ -423,7 +441,7 @@ function update(now, dt) {
           const [x, z] = ball.firstBounce;
           const inside = Math.abs(x) <= COURT.singlesHalfWidth + BALL_RADIUS && z < 0 && z >= -COURT.halfLength - BALL_RADIUS;
           if (inside) finishRally(z < -COURT.serviceLine ? 'DEEP' : 'IN', 'good');
-          else finishRally(z >= 0 ? 'SHORT' : 'OUT', 'bad');
+          else finishRally(z >= 0 ? 'NET' : 'OUT', 'bad');   // bouncing on our own side never crossed the net
           marker.position.set(x, 0.01, z);
           marker.material.color.set(inside ? 0xd7f34a : 0xff6a5a);
           marker.material.opacity = 0.9;

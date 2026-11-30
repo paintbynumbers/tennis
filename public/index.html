@@ -43,6 +43,15 @@
   #help { bottom: 16px; right: 16px; width: 300px; font-size: 13px; color: var(--muted); }
   #help b { color: var(--fg); }
   a { color: var(--acc2); }
+  #tune { top: 16px; left: 16px; bottom: 84px; width: 360px; max-width: calc(100% - 32px); overflow-y: auto; z-index: 5; padding-top: 0; }
+  #tune[hidden] { display: none; }
+  .tune-actions { position: sticky; top: 0; display: flex; gap: 8px; padding: 12px 0; background: rgba(10, 34, 25, .98); z-index: 1; }
+  #tune h2 { margin: 14px 0 6px; }
+  .tune-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .tune-row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+  .tune-row small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.35; }
+  .tune-val { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .tune-row.changed .tune-label, .tune-row.changed .tune-val { color: var(--accent); }
   @media (max-width: 760px) { #hud, #help { display: none; } }
 </style>
 </head>
@@ -86,6 +95,7 @@
   <select id="balls" aria-label="Ball machine balls"><option value="ground">Groundstrokes</option><option value="high">High balls</option><option value="mix">Mix</option></select>
   <select id="level" aria-label="Ball machine speed"><option value="0">Slow balls</option><option value="1" selected>Medium balls</option><option value="2">Fast balls</option></select>
   <button id="pause">Pause <kbd>Space</kbd></button>
+  <button id="tunebtn">Tuning</button>
   <a href="sensors.html" id="sensorslink" style="font-size:13px">Sensor check</a>
 </div>
 
@@ -94,6 +104,8 @@
   Hold it there and press <b>Calibrate</b> (on the phone or here). Then swing at the balls the machine sends you.
   Your player moves to the ball on their own. For <b>high balls</b>, swing over your head (a smash). Open the racket face for a slice; open it and swing slowly for a lob.
 </div>
+
+<div class="panel" id="tune" hidden aria-label="Tuning"></div>
 
 <div id="result"></div>
 

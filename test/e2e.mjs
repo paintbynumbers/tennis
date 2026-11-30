@@ -62,6 +62,22 @@ try {
   }
   if (!results.every((r) => r === 'IN' || r === 'DEEP')) throw new Error('perfect swings should land in');
 
+  // Tuning panel: a slider changes the setting, survives a reload, and Reset restores it.
+  {
+    await host.click('#tunebtn');
+    const slider = host.locator('#tune input[type=range]').first();
+    await slider.fill('0.3');
+    const v = await host.evaluate(() => window.__practice.TUNE.timingWindow);
+    if (v !== 0.3) throw new Error(`tuning slider did not apply (${v})`);
+    const stored = await host.evaluate(() => localStorage.getItem('tennis.tune.v1'));
+    console.log('tuning saved:', stored);
+    if (!stored.includes('timingWindow')) throw new Error('tuning not saved');
+    await host.click('#tune [data-a=reset]');
+    if (await host.evaluate(() => window.__practice.TUNE.timingWindow) !== 0.2) throw new Error('reset failed');
+    await host.screenshot({ path: 'test/tuning.png' });
+    await host.click('#tune [data-a=close]');
+  }
+
   // A slice: open face (25 degrees), slightly downward swing.
   {
     const n = await host.evaluate(() => window.__practice.results.length);
@@ -88,6 +104,15 @@ try {
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot }));
     console.log('closed-face topspin ->', r.result, JSON.stringify(r.shot));
     if (r.shot.topspin < 200 || !['IN', 'DEEP'].includes(r.result)) throw new Error('a closed-face swing should be heavy topspin that lands in');
+  }
+  // A badly closed face still goes into the net.
+  {
+    const n = await host.evaluate(() => window.__practice.results.length);
+    await host.evaluate(() => window.__practice.perfectSwing('forehand', { faceTilt: -35, lift: 0 }));
+    await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot }));
+    console.log('badly closed face ->', r.result, JSON.stringify(r.shot));
+    if (r.result !== 'NET') throw new Error('a badly closed face should hit the net');
   }
 
   // High balls: a perfectly timed smash lands in.

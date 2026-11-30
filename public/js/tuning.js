@@ -1,0 +1,122 @@
+// Tuning panel: a slider for each swing-to-ball setting. Changes apply at
+// once and are saved in this browser (only values that differ from the
+// defaults). "Copy settings" puts the changed values on the clipboard as JSON.
+const KEY = 'tennis.tune.v1';
+
+// [object, key, label, min, max, step, hint]
+export function tuningSpec(T, S) {
+  return [
+    ['Timing and aim', [
+      [T, 'timingWindow', 'Timing window (s)', 0.05, 0.4, 0.01, 'How early or late a swing may be and still hit the ball, either side.'],
+      [T, 'timingAim', 'Aim from timing (°/s)', 0, 250, 5, 'Sideways aim per second early or late. Early pulls, late pushes.'],
+      [T, 'faceAim', 'Aim from face direction', 0, 1, 0.05, 'Share of where the racket face points that goes into the aim.'],
+      [T, 'aimKeep', 'Wide balls go back wide', 0, 1, 0.05, '0 aims a neutral swing at the centre line, 1 straight ahead from where you hit it.'],
+      [T, 'maxAim', 'Widest aim (°)', 5, 45, 1, 'Limit for sideways aim.'],
+    ]],
+    ['Power', [
+      [T, 'driveBase', 'Ball speed, slowest swing (m/s)', 6, 30, 0.5, 'Ball speed for a swing just over the swing threshold.'],
+      [T, 'drivePerRad', 'Ball speed per racket speed', 0, 3, 0.05, 'Extra m/s per rad/s of racket speed (1 rad/s ≈ 57°/s).'],
+    ]],
+    ['Depth and net', [
+      [T, 'targetDist', 'Neutral swing length (m)', 12, 24, 0.5, 'Distance from contact to bounce for a neutral face. About 19 lands deep.'],
+      [T, 'faceDepth', 'Depth from face tilt', 0, 1, 0.02, 'Degrees of launch angle per degree of open or closed face.'],
+      [T, 'closedSafe', 'Closed face allowed (°)', 0, 30, 1, 'How far the face may close before it drives the ball down.'],
+      [T, 'closedDepth', 'Penalty for a closed face', 0, 1, 0.02, 'Extra degrees down per degree closed beyond the allowed amount.'],
+      [T, 'netAssist', 'Net help (°)', 0, 5, 0.25, 'A ball that clears the tape with this much more lift is helped over. 0 = no help.'],
+    ]],
+    ['Spin', [
+      [T, 'topspinBase', 'Base topspin (rad/s)', -100, 400, 5, 'Spin of a level swing with a neutral face. 100 rad/s ≈ 950 rpm.'],
+      [T, 'liftSpin', 'Topspin from upward swing', 0, 80, 1, 'rad/s per m/s² of upward racket acceleration.'],
+      [T, 'closedTopspin', 'Topspin from closed face', 0, 30, 0.5, 'rad/s per degree the face is closed (beyond 3°).'],
+    ]],
+    ['Slice and lob', [
+      [T, 'sliceFrom', 'Face open before slice (°)', 0, 40, 1, 'An open face beyond this starts adding backspin.'],
+      [T, 'slicePerDeg', 'Backspin per degree open', 0, 40, 0.5, 'rad/s of backspin per degree beyond the slice threshold.'],
+      [T, 'lobTilt', 'Face open for a lob (°)', 0, 60, 1, 'Open face needed for a lob (with a slow swing).'],
+      [T, 'lobMaxSpeed', 'Lob swing speed limit (rad/s)', 5, 25, 0.5, 'Open-face swings slower than this are lobs, faster ones slices.'],
+      [T, 'lobDist', 'Lob length (m)', 12, 24, 0.5, 'Distance from contact to bounce for a lob.'],
+      [T, 'lobSpeedBase', 'Lob ball speed (m/s)', 10, 30, 0.5, 'Lob speed from a very slow swing.'],
+      [T, 'lobSpeedPerRad', 'Lob speed per racket speed', 0, 3, 0.05, 'Extra m/s per rad/s on a lob.'],
+      [T, 'lobSpin', 'Lob topspin (rad/s)', -100, 300, 5, 'Spin on a lob.'],
+    ]],
+    ['Smash', [
+      [T, 'smashDist', 'Smash length (m)', 8, 20, 0.5, 'Distance from contact to bounce for a smash.'],
+      [T, 'smashBase', 'Smash speed, slowest swing (m/s)', 10, 40, 0.5, 'Smash speed for a swing just over the threshold.'],
+      [T, 'smashPerRad', 'Smash speed per racket speed', 0, 3, 0.05, 'Extra m/s per rad/s on a smash.'],
+      [T, 'smashFaceDepth', 'Smash depth from face tilt', 0, 0.5, 0.01, 'Degrees of launch angle per degree of face tilt on a smash.'],
+      [T, 'smashSpin', 'Smash topspin (rad/s)', -100, 200, 5, 'Spin on a smash.'],
+    ]],
+    ['Swing detection', [
+      [S, 'startSpeed', 'Swing starts at (rad/s)', 2, 12, 0.25, 'Racket turning faster than this starts a swing (5 ≈ 290°/s).'],
+      [S, 'minPeak', 'Smallest swing (rad/s)', 3, 20, 0.25, 'Swings whose top speed stays below this are ignored (7 ≈ 400°/s).'],
+      [S, 'releaseRatio', 'Contact reported at', 0.5, 0.98, 0.01, 'Contact is reported when speed drops to this share of the peak. Higher = sooner.'],
+      [S, 'smashShaftUp', 'Racket up for a smash', 0, 1, 0.05, 'How far up the racket must point at contact to count as a smash (1 = straight up).'],
+    ]],
+  ];
+}
+
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
+const save = (v) => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* storage unavailable */ } };
+
+export function setupTuning(panel, button, spec) {
+  const defaults = new Map();
+  const saved = load();
+  const fields = [];
+  for (const [, items] of spec) {
+    for (const [obj, key] of items) {
+      defaults.set(key, obj[key]);
+      if (typeof saved[key] === 'number') obj[key] = saved[key];
+    }
+  }
+  const changed = () => {
+    const out = {};
+    for (const [, items] of spec) for (const [obj, key] of items) if (obj[key] !== defaults.get(key)) out[key] = obj[key];
+    return out;
+  };
+  const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : v.toFixed(Math.min(3, Math.max(0, -Math.floor(Math.log10(step))))));
+
+  const body = document.createElement('div');
+  body.className = 'tune-body';
+  for (const [group, items] of spec) {
+    const h = document.createElement('h2');
+    h.textContent = group;
+    body.append(h);
+    for (const [obj, key, label, min, max, step, hint] of items) {
+      const row = document.createElement('label');
+      row.className = 'tune-row';
+      row.title = hint;
+      row.innerHTML = `<span class="tune-label"></span><span class="tune-val"></span><input type="range"><small></small>`;
+      row.querySelector('.tune-label').textContent = label;
+      row.querySelector('small').textContent = hint;
+      const input = row.querySelector('input');
+      Object.assign(input, { min, max, step, value: obj[key] });
+      const val = row.querySelector('.tune-val');
+      const show = () => {
+        val.textContent = fmt(obj[key], step);
+        row.classList.toggle('changed', obj[key] !== defaults.get(key));
+      };
+      input.addEventListener('input', () => { obj[key] = +input.value; show(); save(changed()); });
+      fields.push(() => { input.value = obj[key]; show(); });
+      show();
+      body.append(row);
+    }
+  }
+  const actions = document.createElement('div');
+  actions.className = 'tune-actions';
+  actions.innerHTML = '<button type="button" data-a="copy">Copy settings</button><button type="button" data-a="reset">Reset all</button><button type="button" data-a="close" class="primary">Close</button>';
+  actions.addEventListener('click', async (e) => {
+    const a = e.target.dataset.a;
+    if (a === 'reset') {
+      for (const [, items] of spec) for (const [obj, key] of items) obj[key] = defaults.get(key);
+      save({});
+      fields.forEach((f) => f());
+    } else if (a === 'copy') {
+      const text = JSON.stringify(changed(), null, 1);
+      try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; } catch { prompt('Copy these settings:', text); }
+      setTimeout(() => { e.target.textContent = 'Copy settings'; }, 1500);
+    } else if (a === 'close') panel.hidden = true;
+  });
+  panel.append(actions, body);
+  button.addEventListener('click', () => { panel.hidden = !panel.hidden; });
+  return { changed };
+}

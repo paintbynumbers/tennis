@@ -14,7 +14,9 @@ the server only relays the connection setup (SDP and ICE candidates).
   flat, and a clearly open face (tilted back past about 12 degrees) on a fast swing gives
   slice. A slower swing (under about 630 deg/s) with the face open past 15 degrees is a
   lob. Drives and smashes get a few degrees of help over the net. The camera can be third or first
-  person (key V). The last swing's numbers are shown at the top right for tuning. The ball machine can
+  person (key V). The last swing's numbers are shown at the top right. The Tuning
+  button opens a slider for every swing-to-ball setting (`public/js/tuning.js`), saved in
+  the browser; "Copy settings" copies the changed values as JSON. The ball machine can
   send groundstrokes, high balls (to smash) or a mix.
 - `public/js/racket.js`: racket pose from the phone's orientation angles, calibration,
   and the swing detector: forehand or backhand from which way the racket shaft turns
