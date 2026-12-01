@@ -17,7 +17,6 @@ export function tuningSpec(T, S) {
       [T, 'sideFore', 'Distance from the ball, forehand (m)', 0.5, 1.6, 0.05, 'How far to the side of the body the ball passes on a forehand.'],
       [T, 'sideBack', 'Distance from the ball, backhand (m)', 0.5, 1.6, 0.05, 'How far to the side of the body the ball passes on a backhand.'],
       [T, 'bodyTurn', 'Shoulder turn with the racket', 0, 1, 0.05, 'Share of the racket turn the shoulders follow: away on the wind-up, into the swing. 0 = no turn.'],
-      [T, 'armReach', 'Arm stretch in a swing (m)', 0, 1, 0.05, 'How far the arm reaches out during a fast swing before it comes back.'],
     ]],
     ['Power', [
       [T, 'driveBase', 'Ball speed, slowest swing (m/s)', 6, 30, 0.5, 'Ball speed for a swing just over the swing threshold.'],

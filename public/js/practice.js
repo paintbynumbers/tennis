@@ -17,7 +17,6 @@ const TUNE = {
   hitZ: 11.8,             // contact plane, a little in front of the body
   sideFore: 1.05,         // forehand: ball passes this far to the side of the body
   sideBack: 0.9,          // backhand: same, on the other side
-  armReach: 0.45,         // m the arm stretches out during a fast swing, then comes back
   bodyTurn: 0.5,          // share of the racket's turn the shoulders follow (wind-up away, then into the swing)
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
@@ -467,13 +466,12 @@ function update(now, dt) {
   marker.material.opacity = Math.max(0, marker.material.opacity - dt * 0.4);
 }
 
-let bodyYaw = 0, lastHeading = 0, reach = 0;
+let bodyYaw = 0, lastHeading = 0;
 const shoulder = new THREE.Vector3();
 function render() {
   // The racket hangs off the racket shoulder. The shoulders follow part of the
   // racket's turn about the vertical: away on the wind-up, into the swing. While
-  // the racket is pointing up or down (smash wind-up) they hold still. During a
-  // fast swing the arm stretches out, then comes back.
+  // the racket is pointing up or down (smash wind-up) they hold still.
   const side = handed === 'right' ? 1 : -1;
   const fp = view === 'first';
   if (pose.hasOrientation) racket.quaternion.copy(pose.quaternion(rq));
@@ -486,14 +484,12 @@ function render() {
   const yawTarget = flat > 0 ? Math.max(-maxYaw, Math.min(maxYaw, h * TUNE.bodyTurn)) * flat : bodyYaw;
   bodyYaw += (yawTarget - bodyYaw) * 0.35;
   upper.rotation.y = bodyYaw;
-  const fast = Math.min(1, Math.max(0, ((detector.speed || 0) - detector.opts.startSpeed) / 10));
-  reach += ((detector.state === 'active' ? fast : 0) - reach) * (detector.state === 'active' ? 0.5 : 0.15);
   if (fp) shoulder.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
   else {
     const c = Math.cos(bodyYaw), sn = Math.sin(bodyYaw), sx = side * 0.26;
     shoulder.set(player.position.x + sx * c, 1.38, player.position.z - sx * sn);
   }
-  hand.copy(shoulder).addScaledVector(shaftDir, (fp ? 0.35 : 0.5) + reach * TUNE.armReach);
+  hand.copy(shoulder).addScaledVector(shaftDir, fp ? 0.35 : 0.5);
   hand.y = Math.max(hand.y, 0.55);
   racket.position.copy(hand);
   player.visible = !fp;

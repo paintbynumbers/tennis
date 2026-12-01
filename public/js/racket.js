@@ -99,7 +99,6 @@ export class SwingDetector {
     this.pose.toWorld([rb * D2R, rg * D2R, ra * D2R], this.w);
     if (ok3(sample.acc)) this.pose.toWorld(sample.acc, this.a); else this.a.set(0, 0, 0);
     const speed = this.w.length();
-    this.speed = speed;
 
     if (this.state === 'idle') {
       if (speed >= o.startSpeed && t - this.quietSince >= 0) {
