@@ -1,7 +1,7 @@
 // Step 2 practice court: a ball machine feeds balls, the phone is the racket.
 import * as THREE from '../vendor/three.module.min.js';
 import { connectPhone } from './host.js';
-import { RacketPose, SwingDetector } from './racket.js';
+import { RacketPose, SwingDetector, RacketShift } from './racket.js';
 import { tuningSpec, setupTuning } from './tuning.js';
 import { COURT, BALL_RADIUS, newBall, step, solveElevation, velocity, spinFor, predictBounce } from './physics.js';
 
@@ -15,7 +15,8 @@ const store = {
 const TUNE = {
   playerZ: 12.4,          // player stands just behind the baseline
   hitZ: 11.8,             // contact plane, a little in front of the body
-  sideOffset: 0.75,       // ball passes this far to the side of the body
+  sideOffset: 1.05,       // ball passes this far to the side of the body (arm + racket reach)
+  racketMove: 1,          // how much the racket follows phone moves (0 = rotation only)
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
   timingAim: 110,         // degrees of aim change per second of early/late
@@ -161,6 +162,7 @@ const pose = new RacketPose();
 let handed = store.get('tennis.hand', 'right');
 $('hand').value = handed;
 const detector = new SwingDetector(pose, (s) => onSwing(s), { handed });
+const shift = new RacketShift(pose);
 const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts));
 
 function setStatus(text, state) {
@@ -170,13 +172,14 @@ function setStatus(text, state) {
 }
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
-  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); },
+  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); shift.feed(s); },
   onControl: (msg) => { if (msg.type === 'calibrate') calibrate(); },
 });
 
 function calibrate() {
   if (!pose.hasOrientation) { flash('NO PHONE', 'bad'); return; }
   pose.calibrate();
+  shift.reset();
   flash('CALIBRATED', 'meh');
   phone.send({ type: 'buzz', ms: 60 });
 }
@@ -475,6 +478,7 @@ function render() {
   if (fp) chest.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
   else chest.set(player.position.x + side * 0.15, 1.25, player.position.z - 0.1);
   hand.copy(chest).addScaledVector(shaftDir, fp ? 0.35 : 0.45);
+  hand.addScaledVector(shift.p, TUNE.racketMove);
   hand.y = Math.max(hand.y, 0.55);
   racket.position.copy(hand);
   player.visible = !fp;

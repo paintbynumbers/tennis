@@ -166,3 +166,30 @@ export class SwingDetector {
     return swing;
   }
 }
+
+// Racket position from the phone's acceleration (gravity removed). Phones
+// cannot track position for long: integrating acceleration drifts within a
+// second. So this follows quick moves (a push forward, a lift, a step back)
+// and then glides back to the rest point. Result in metres, world frame.
+export class RacketShift {
+  constructor(pose, opts = {}) {
+    this.pose = pose;
+    this.opts = { damp: 0.35, home: 0.6, max: 0.5, ...opts }; // s, s, m
+    this.v = new THREE.Vector3();
+    this.p = new THREE.Vector3();
+    this.a = new THREE.Vector3();
+  }
+
+  feed(sample) {
+    const { damp, home, max } = this.opts;
+    if (!ok3(sample.acc) || !this.pose.hasOrientation) return;
+    const dt = Math.min(0.05, Math.max(0.004, (sample.interval || 16) / 1000));
+    this.pose.toWorld(sample.acc, this.a);
+    if (this.a.lengthSq() < 0.04) this.a.set(0, 0, 0);     // ignore sensor noise when still
+    this.v.addScaledVector(this.a, dt).multiplyScalar(Math.exp(-dt / damp));
+    this.p.addScaledVector(this.v, dt).multiplyScalar(Math.exp(-dt / home));
+    if (this.p.length() > max) this.p.setLength(max);
+  }
+
+  reset() { this.v.set(0, 0, 0); this.p.set(0, 0, 0); }
+}
