@@ -174,7 +174,7 @@ export class SwingDetector {
 export class RacketShift {
   constructor(pose, opts = {}) {
     this.pose = pose;
-    this.opts = { damp: 0.35, home: 0.6, max: 0.5, ...opts }; // s, s, m
+    this.opts = { damp: 0.6, home: 1.0, max: 0.9, ...opts }; // s, s, m
     this.v = new THREE.Vector3();
     this.p = new THREE.Vector3();
     this.a = new THREE.Vector3();

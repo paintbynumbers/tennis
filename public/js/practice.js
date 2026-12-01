@@ -16,7 +16,7 @@ const TUNE = {
   playerZ: 12.4,          // player stands just behind the baseline
   hitZ: 11.8,             // contact plane, a little in front of the body
   sideOffset: 1.05,       // ball passes this far to the side of the body (arm + racket reach)
-  racketMove: 1,          // how much the racket follows phone moves (0 = rotation only)
+  racketMove: 3,          // how much the racket follows phone moves (0 = rotation only)
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
   timingAim: 110,         // degrees of aim change per second of early/late

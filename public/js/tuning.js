@@ -15,7 +15,7 @@ export function tuningSpec(T, S) {
     ]],
     ['Player and racket', [
       [T, 'sideOffset', 'Distance from the ball (m)', 0.5, 1.6, 0.05, 'How far to the side of the body the player lets the ball pass at contact.'],
-      [T, 'racketMove', 'Racket follows phone moves', 0, 2, 0.1, 'How much the racket moves up, down, forward and back with the phone. 0 = it only turns.'],
+      [T, 'racketMove', 'Racket follows phone moves', 0, 6, 0.25, 'How much the racket moves up, down, forward and back with the phone. 0 = it only turns.'],
     ]],
     ['Power', [
       [T, 'driveBase', 'Ball speed, slowest swing (m/s)', 6, 30, 0.5, 'Ball speed for a swing just over the swing threshold.'],
