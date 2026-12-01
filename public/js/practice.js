@@ -24,8 +24,8 @@ const TUNE = {
   timingAim: 110,         // degrees of aim change per second of early/late
   faceAim: 0.3,           // share of racket face direction added to aim
   faceDepth: 0.3,         // degrees of launch angle per degree of face tilt (open = higher)
-  pathHeight: 1.2,        // degrees of launch angle per m/s² of upward swing (low to high = higher)
-  sliceUpCancel: 2.5,     // m/s² of upward swing that turns an open face from slice into height
+  pathHeight: 1.2,        // degrees of launch angle per 10° of low-to-high swing path
+  sliceUpCancel: 2.5,     // swing path (tens of degrees up) that turns an open face from slice into height
   highBallFrom: 7,        // degrees above a neutral swing that the panel calls a high ball
   maxLaunch: 40,          // degrees: highest launch angle
   heightSlows: 1.7,       // % of ball speed taken off per degree above a neutral swing
@@ -47,7 +47,7 @@ const TUNE = {
   smashPerRad: 1.4,       // m/s more per rad/s on a smash
   smashSpin: 40,          // rad/s topspin on a smash
   topspinBase: 140,       // rad/s topspin of a level swing with a neutral face
-  liftSpin: 30,           // rad/s topspin per m/s² of upward racket acceleration
+  liftSpin: 30,           // rad/s topspin per 10° of low-to-high swing path
   maxAim: 28,             // degrees: widest sideways aim
   machine: [
     { speed: 15, spin: 80, every: 3.6 },
@@ -324,7 +324,7 @@ function hitBall(s, dt) {
   if (smash) topspin = TUNE.smashSpin;
   else {
     const open = Math.max(0, tilt - TUNE.sliceFrom), closed = Math.max(0, -tilt - 3);
-    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + s.lift * TUNE.liftSpin + closed * TUNE.closedTopspin - open * TUNE.slicePerDeg * sliceShare, -320, 480);
+    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + s.lift * TUNE.liftSpin + closed * TUNE.closedTopspin - open * TUNE.slicePerDeg * sliceShare, -180, 480);
   }
   const spinOf = (dir) => spinFor(dir, topspin);
   let shotSpeed = speed;

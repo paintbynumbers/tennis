@@ -32,11 +32,11 @@ export function tuningSpec(T, S) {
     ]],
     ['Spin', [
       [T, 'topspinBase', 'Base topspin (rad/s)', -100, 400, 5, 'Spin of a level swing with a neutral face. 100 rad/s ≈ 950 rpm.'],
-      [T, 'liftSpin', 'Topspin from upward swing', 0, 80, 1, 'rad/s per m/s² of upward racket acceleration.'],
+      [T, 'liftSpin', 'Topspin from upward swing', 0, 80, 1, 'rad/s per 10° of low-to-high swing path.'],
       [T, 'closedTopspin', 'Topspin from closed face', 0, 30, 0.5, 'rad/s per degree the face is closed (beyond 3°).'],
     ]],
     ['Height', [
-      [T, 'pathHeight', 'Height from upward swing', 0, 4, 0.05, 'Degrees of launch angle per m/s² of low-to-high swing.'],
+      [T, 'pathHeight', 'Height from upward swing', 0, 4, 0.05, 'Degrees of launch angle per 10° of low-to-high swing path.'],
       [T, 'heightSlows', 'Pace taken off by height (%/°)', 0, 5, 0.1, 'Ball speed lost per degree above a neutral swing. Lower = high balls fly longer.'],
       [T, 'maxLaunch', 'Highest launch angle (°)', 15, 60, 1, 'Upper limit for how steeply the ball can leave the racket.'],
       [T, 'highBallFrom', '"High ball" label from (°)', 2, 20, 0.5, 'The panel calls a shot a high ball when it leaves this much above a neutral swing.'],
@@ -44,7 +44,7 @@ export function tuningSpec(T, S) {
     ['Slice', [
       [T, 'sliceFrom', 'Face open before slice (°)', 0, 40, 1, 'An open face beyond this starts adding backspin on a level or downward swing.'],
       [T, 'slicePerDeg', 'Backspin per degree open', 0, 40, 0.5, 'rad/s of backspin per degree beyond the slice threshold.'],
-      [T, 'sliceUpCancel', 'Upward swing that cancels slice', 0.5, 8, 0.25, 'm/s² of low-to-high swing at which an open face gives height instead of backspin.'],
+      [T, 'sliceUpCancel', 'Upward swing that cancels slice', 0.5, 8, 0.25, 'Low-to-high swing path, in tens of degrees (2.5 = 25°), at which an open face gives height instead of backspin.'],
     ]],
     ['Smash', [
       [T, 'smashDist', 'Smash length (m)', 8, 20, 0.5, 'Distance from contact to bounce for a smash.'],

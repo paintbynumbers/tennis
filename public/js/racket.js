@@ -88,6 +88,7 @@ export class SwingDetector {
     this.a = new THREE.Vector3();
     this.q = new THREE.Quaternion();
     this.sh = new THREE.Vector3();
+    this.hv = new THREE.Vector3();
   }
 
   feed(sample, t) {
@@ -103,14 +104,21 @@ export class SwingDetector {
     if (this.state === 'idle') {
       if (speed >= o.startSpeed && t - this.quietSince >= 0) {
         this.state = 'active';
-        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, n: 0, q: new THREE.Quaternion() };
+        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, pathW: 0, n: 0, q: new THREE.Quaternion() };
       } else return null;
     }
 
     if (this.state === 'active') {
       const s = this.s;
       s.n++;
-      s.lift += this.a.y;
+      // Swing path from the gyro, not the accelerometer: the racket head moves
+      // along rotation × shaft, so its vertical share says low-to-high (+) or
+      // high-to-low (-). Faster samples weigh more, so the path near contact wins.
+      // (Averaged acceleration was ~0 for a real low-to-high swing: the racket
+      // speeds up upwards and then slows down again.)
+      const hv = this.hv.crossVectors(this.w, this.sh.set(0, 1, 0).applyQuaternion(this.pose.quaternion(this.q)));
+      const m = hv.length();
+      if (m > 1e-6) { s.lift += hv.y * m; s.pathW += m * m; }
       // How far the racket shaft has turned about the vertical (counter-clockwise +).
       const h = this.heading();
       if (h != null && s.lastHeading != null) {
@@ -158,9 +166,11 @@ export class SwingDetector {
     if (n.z > 0) n.negate();
     const faceTilt = Math.asin(Math.max(-1, Math.min(1, n.y))) / D2R;        // + open (face up), - closed
     const faceYaw = Math.atan2(-n.x, -n.z) / D2R;                             // + towards the left
+    const pathDeg = s.pathW > 0 ? Math.asin(Math.max(-1, Math.min(1, s.lift / s.pathW))) / D2R : 0;
     const swing = {
       t: s.tPeak, detectedAt: t, speed: s.peak, speedDeg: s.peak / D2R, type,
-      faceTilt, faceYaw, lift: s.n ? s.lift / s.n : 0, shaftUp: shaft.y, turnDeg: s.turn / D2R,
+      // lift = upward swing path in tens of degrees (2.5 = a 25° low-to-high path).
+      faceTilt, faceYaw, pathDeg, lift: pathDeg / 10, shaftUp: shaft.y, turnDeg: s.turn / D2R,
       hasOrientation: this.pose.hasOrientation,
     };
     this.onSwing?.(swing);

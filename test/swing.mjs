@@ -66,13 +66,19 @@ assert.equal(fhA.length, 2, `two swings detected, got ${fhA.length}`);
 assert.equal(types(fhA), 'forehand,forehand');
 for (const s of fhA) {
   assert.ok(s.speedDeg > 850 && s.speedDeg < 1000, `speed ${s.speedDeg}`);
-  assert.ok(s.lift > 1, `lift ${s.lift}`);
+  assert.ok(Math.abs(s.pathDeg) < 5, `level swing path ${s.pathDeg}`);
   assert.ok(s.detectedAt - s.t < 0.07, 'reported soon after the peak');
 }
 assert.equal(types(run({ face: 'B' })), 'forehand,forehand', 'forehand with the other racket face is still a forehand');
 assert.equal(types(run({ a0: 150, a1: -30 })), 'backhand,backhand', 'left-to-right swing is a backhand');
 assert.equal(types(run({ face: 'B', a0: 150, a1: -30 })), 'backhand,backhand', 'backhand with the other face');
 assert.equal(types(run({ handed: 'left' })), 'backhand,backhand', 'left-hander: right-to-left is a backhand');
+// Low to high: the swing plane tilts so the racket head rises through contact.
+const up = run({ axis: [0.5, 1, 0] });
+assert.equal(types(up), 'forehand,forehand', 'low-to-high forehand');
+for (const s of up) assert.ok(s.pathDeg > 15, `low-to-high path ${s.pathDeg}`);
+const down = run({ axis: [-0.5, 1, 0] });
+for (const s of down) assert.ok(s.pathDeg < -15, `high-to-low path ${s.pathDeg}`);
 // Overhead: racket turns about the sideways axis from behind the head, over the top, forwards.
 const smash = run({ axis: [1, 0, 0], a0: 200, a1: 20 });
 assert.equal(types(smash), 'smash,smash', `overhead swing is a smash (shaft up ${smash.map((s) => s.shaftUp.toFixed(2))})`);
