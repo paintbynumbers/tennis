@@ -8,6 +8,7 @@ export function tuningSpec(T, S) {
   return [
     ['Timing and aim', [
       [T, 'timingWindow', 'Timing window (s)', 0.05, 0.4, 0.01, 'How early or late a swing may be and still hit the ball, either side.'],
+      [T, 'reach', 'Racket reach tolerance (m)', 0.2, 2, 0.05, 'How far the racket strings may be from the ball at contact and still hit it. Higher = more forgiving.'],
       [T, 'timingAim', 'Aim from timing (°/s)', 0, 250, 5, 'Sideways aim per second early or late. Early pulls, late pushes.'],
       [T, 'faceAim', 'Aim from face direction', 0, 1, 0.05, 'Share of where the racket face points that goes into the aim.'],
       [T, 'aimKeep', 'Wide balls go back wide', 0, 1, 0.05, '0 aims a neutral swing at the centre line, 1 straight ahead from where you hit it.'],

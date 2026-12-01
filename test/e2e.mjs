@@ -115,6 +115,18 @@ try {
     if (r.result !== 'NET') throw new Error('a badly closed face should hit the net');
   }
 
+  // Racket position counts: aimed at the ball it hits, a smash at a ground ball misses.
+  {
+    const n = await host.evaluate(() => window.__practice.results.length);
+    await host.evaluate(() => window.__practice.perfectSwing('forehand', { lift: 0, shaft: 'ball' }));
+    await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
+    const hit = await host.evaluate(() => window.__practice.rally.hit);
+    await host.evaluate(() => window.__practice.perfectSwing('smash', { shaft: [0, 1, 0] }));
+    const r = await host.evaluate(() => ({ hit: window.__practice.rally.hit, miss: window.__practice.lastMiss }));
+    console.log('racket at the ball -> hit', hit, '; smash at a ground ball ->', JSON.stringify(r));
+    if (!hit || r.hit || !r.miss) throw new Error('racket position should decide hit or miss');
+  }
+
   // High balls: a perfectly timed smash lands in.
   await host.selectOption('#balls', 'high');
   await host.waitForFunction(() => !window.__practice.rally || window.__practice.rally.phase !== 'incoming' || window.__practice.rally.kind === 'high', null, { timeout: 15000 });

@@ -20,6 +20,7 @@ const TUNE = {
   bodyTurn: 0.5,          // share of the racket's turn the shoulders follow (wind-up away, then into the swing)
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
+  reach: 0.6,             // m: how far the racket strings may be from the ball at contact and still hit it
   timingAim: 110,         // degrees of aim change per second of early/late
   faceAim: 0.3,           // share of racket face direction added to aim
   faceDepth: 0.3,         // degrees of launch angle per degree of face tilt (open = higher)
@@ -202,7 +203,7 @@ let rally = null;           // { phase: 'incoming'|'outgoing', ... }
 let nextFeed = 1.5;         // seconds until the machine fires
 const session = { balls: 0, hits: 0, in: 0, streak: 0 };
 window.__stats = phone.stats;
-const debug = window.__practice = { TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
+const debug = window.__practice = { shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
 
 $('pause').onclick = () => togglePause();
 function togglePause() { paused = !paused; $('pause').firstChild.textContent = paused ? 'Resume ' : 'Pause '; }
@@ -293,6 +294,23 @@ function onSwing(s) {
   if (Math.abs(dt) > TUNE.timingWindow) {
     $('h-timing').textContent = dt < 0 ? `${(-dt * 1000).toFixed(0)} ms early, missed` : `${(dt * 1000).toFixed(0)} ms late, missed`;
     return;
+  }
+  // The racket has to be where the ball is: strings centre (as drawn) within
+  // TUNE.reach of the ball at contact. A smash swung at a low backhand misses.
+  if (s.shaft && s.hasOrientation) {
+    const head = racketHead(new THREE.Vector3().fromArray(s.shaft), new THREE.Vector3());
+    const bp = (rally.actualCross || { p: ball.p }).p;
+    const off = new THREE.Vector3(bp[0], bp[1], bp[2]).sub(head);   // from racket to ball
+    if (off.length() > TUNE.reach) {
+      const side = handed === 'right' ? 1 : -1;
+      const parts = [];
+      if (Math.abs(off.y) > 0.25) parts.push(`${Math.abs(off.y).toFixed(1)} m too ${off.y < 0 ? 'high' : 'low'}`);
+      if (Math.abs(off.x) > 0.25) parts.push(`${Math.abs(off.x).toFixed(1)} m on the wrong side`.replace('wrong side', off.x * side > 0 ? 'backhand side of the ball' : 'forehand side of the ball'));
+      if (Math.abs(off.z) > 0.25) parts.push(`${Math.abs(off.z).toFixed(1)} m ${off.z > 0 ? 'in front of' : 'behind'} the ball`);
+      $('h-timing').textContent = `racket missed${parts.length ? ': ' + parts.join(', ') : ''}`;
+      debug.lastMiss = { off: off.toArray(), dist: off.length() };
+      return;
+    }
   }
   hitBall(s, dt);
 }
@@ -412,6 +430,10 @@ debug.perfectSwing = (type = null, extra = {}) => new Promise((resolve) => {
     const t = rally.actualCross.t;
     const kind = type || (rally.kind === 'high' ? 'smash' : 'forehand');
     const s = { t, detectedAt: t, speed: 16, speedDeg: 917, type: kind, faceTilt: 0, faceYaw: 0, lift: 2, hasOrientation: true, ...extra };
+    if (s.shaft === 'ball') {   // racket pointed straight at the ball from the shoulder
+      const sh = shoulderPos(new THREE.Vector3());
+      s.shaft = new THREE.Vector3(...rally.actualCross.p).sub(sh).normalize().toArray();
+    }
     onSwing(s); resolve(s);
   };
   wait();
@@ -468,6 +490,19 @@ function update(now, dt) {
 }
 
 let bodyYaw = 0, lastHeading = 0;
+const STRINGS_FROM_HAND = 0.58;   // racket strings centre along the shaft (matches the model above)
+const armLength = () => (view === 'first' ? 0.35 : 0.5);
+function shoulderPos(out) {
+  const side = handed === 'right' ? 1 : -1;
+  if (view === 'first') return out.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
+  const c = Math.cos(bodyYaw), sn = Math.sin(bodyYaw), sx = side * 0.26;
+  return out.set(player.position.x + sx * c, 1.38, player.position.z - sx * sn);
+}
+function racketHead(shaft, out) {
+  shoulderPos(out).addScaledVector(shaft, armLength() + STRINGS_FROM_HAND);
+  out.y = Math.max(out.y, 0.55 + STRINGS_FROM_HAND * Math.max(0, shaft.y));
+  return out;
+}
 const shoulder = new THREE.Vector3();
 function render() {
   // The racket hangs off the racket shoulder. The shoulders follow part of the
@@ -485,12 +520,8 @@ function render() {
   const yawTarget = flat > 0 ? Math.max(-maxYaw, Math.min(maxYaw, h * TUNE.bodyTurn)) * flat : bodyYaw;
   bodyYaw += (yawTarget - bodyYaw) * 0.35;
   upper.rotation.y = bodyYaw;
-  if (fp) shoulder.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
-  else {
-    const c = Math.cos(bodyYaw), sn = Math.sin(bodyYaw), sx = side * 0.26;
-    shoulder.set(player.position.x + sx * c, 1.38, player.position.z - sx * sn);
-  }
-  hand.copy(shoulder).addScaledVector(shaftDir, fp ? 0.35 : 0.5);
+  shoulderPos(shoulder);
+  hand.copy(shoulder).addScaledVector(shaftDir, armLength());
   hand.y = Math.max(hand.y, 0.55);
   racket.position.copy(hand);
   player.visible = !fp;
