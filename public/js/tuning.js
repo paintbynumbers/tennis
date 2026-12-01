@@ -14,8 +14,10 @@ export function tuningSpec(T, S) {
       [T, 'maxAim', 'Widest aim (°)', 5, 45, 1, 'Limit for sideways aim.'],
     ]],
     ['Player and racket', [
-      [T, 'sideOffset', 'Distance from the ball (m)', 0.5, 1.6, 0.05, 'How far to the side of the body the player lets the ball pass at contact.'],
-      [T, 'racketMove', 'Racket follows phone moves', 0, 6, 0.25, 'How much the racket moves up, down, forward and back with the phone. 0 = it only turns.'],
+      [T, 'sideFore', 'Distance from the ball, forehand (m)', 0.5, 1.6, 0.05, 'How far to the side of the body the ball passes on a forehand.'],
+      [T, 'sideBack', 'Distance from the ball, backhand (m)', 0.5, 1.6, 0.05, 'How far to the side of the body the ball passes on a backhand.'],
+      [T, 'bodyTurn', 'Shoulder turn with the racket', 0, 1, 0.05, 'Share of the racket turn the shoulders follow: away on the wind-up, into the swing. 0 = no turn.'],
+      [T, 'armReach', 'Arm stretch in a swing (m)', 0, 1, 0.05, 'How far the arm reaches out during a fast swing before it comes back.'],
     ]],
     ['Power', [
       [T, 'driveBase', 'Ball speed, slowest swing (m/s)', 6, 30, 0.5, 'Ball speed for a swing just over the swing threshold.'],

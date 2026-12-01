@@ -1,7 +1,7 @@
 // Step 2 practice court: a ball machine feeds balls, the phone is the racket.
 import * as THREE from '../vendor/three.module.min.js';
 import { connectPhone } from './host.js';
-import { RacketPose, SwingDetector, RacketShift } from './racket.js';
+import { RacketPose, SwingDetector } from './racket.js';
 import { tuningSpec, setupTuning } from './tuning.js';
 import { COURT, BALL_RADIUS, newBall, step, solveElevation, velocity, spinFor, predictBounce } from './physics.js';
 
@@ -15,8 +15,10 @@ const store = {
 const TUNE = {
   playerZ: 12.4,          // player stands just behind the baseline
   hitZ: 11.8,             // contact plane, a little in front of the body
-  sideOffset: 1.05,       // ball passes this far to the side of the body (arm + racket reach)
-  racketMove: 3,          // how much the racket follows phone moves (0 = rotation only)
+  sideFore: 1.05,         // forehand: ball passes this far to the side of the body
+  sideBack: 0.9,          // backhand: same, on the other side
+  armReach: 0.45,         // m the arm stretches out during a fast swing, then comes back
+  bodyTurn: 0.5,          // share of the racket's turn the shoulders follow (wind-up away, then into the swing)
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
   timingAim: 110,         // degrees of aim change per second of early/late
@@ -162,7 +164,6 @@ const pose = new RacketPose();
 let handed = store.get('tennis.hand', 'right');
 $('hand').value = handed;
 const detector = new SwingDetector(pose, (s) => onSwing(s), { handed });
-const shift = new RacketShift(pose);
 const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts));
 
 function setStatus(text, state) {
@@ -172,14 +173,13 @@ function setStatus(text, state) {
 }
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
-  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); shift.feed(s); },
+  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); },
   onControl: (msg) => { if (msg.type === 'calibrate') calibrate(); },
 });
 
 function calibrate() {
   if (!pose.hasOrientation) { flash('NO PHONE', 'bad'); return; }
   pose.calibrate();
-  shift.reset();
   flash('CALIBRATED', 'meh');
   phone.send({ type: 'buzz', ms: 60 });
 }
@@ -256,7 +256,7 @@ function feedBall(now) {
     targetZ = cross.p[2] + 0.35;
   } else {
     forehand = hs > 0 ? cross.p[0] >= -0.3 : cross.p[0] <= 0.3;
-    targetX = cross.p[0] - (forehand ? 1 : -1) * hs * TUNE.sideOffset;
+    targetX = cross.p[0] - (forehand ? TUNE.sideFore : -TUNE.sideBack) * hs;
     targetZ = TUNE.playerZ;
   }
   rally = {
@@ -422,7 +422,7 @@ const SUB = 1 / 240;
 let last = performance.now() / 1000;
 let acc = 0;
 const rq = new THREE.Quaternion();
-const shaftDir = new THREE.Vector3(), chest = new THREE.Vector3(), hand = new THREE.Vector3();
+const shaftDir = new THREE.Vector3(), hand = new THREE.Vector3();
 let lookY = 0.6;
 
 function update(now, dt) {
@@ -467,18 +467,33 @@ function update(now, dt) {
   marker.material.opacity = Math.max(0, marker.material.opacity - dt * 0.4);
 }
 
+let bodyYaw = 0, lastHeading = 0, reach = 0;
+const shoulder = new THREE.Vector3();
 function render() {
-  // The racket floats where the racket points, measured from the chest (third
-  // person) or from just below and right of the eyes (first person). No arm
-  // and no body turn: a smash wind-up behind the head stays where it is.
+  // The racket hangs off the racket shoulder. The shoulders follow part of the
+  // racket's turn about the vertical: away on the wind-up, into the swing. While
+  // the racket is pointing up or down (smash wind-up) they hold still. During a
+  // fast swing the arm stretches out, then comes back.
   const side = handed === 'right' ? 1 : -1;
   const fp = view === 'first';
   if (pose.hasOrientation) racket.quaternion.copy(pose.quaternion(rq));
   shaftDir.set(0, 1, 0).applyQuaternion(racket.quaternion);
-  if (fp) chest.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
-  else chest.set(player.position.x + side * 0.15, 1.25, player.position.z - 0.1);
-  hand.copy(chest).addScaledVector(shaftDir, fp ? 0.35 : 0.45);
-  hand.addScaledVector(shift.p, TUNE.racketMove);
+  const flat = Math.min(1, Math.max(0, (0.8 - Math.abs(shaftDir.y)) / 0.4));
+  let h = Math.atan2(-shaftDir.x, -shaftDir.z);
+  if (Math.abs(h) > 2.6) h = lastHeading;                 // pointing straight back: keep the last turn
+  lastHeading = h;
+  const maxYaw = 80 * Math.PI / 180;
+  const yawTarget = flat > 0 ? Math.max(-maxYaw, Math.min(maxYaw, h * TUNE.bodyTurn)) * flat : bodyYaw;
+  bodyYaw += (yawTarget - bodyYaw) * 0.35;
+  upper.rotation.y = bodyYaw;
+  const fast = Math.min(1, Math.max(0, ((detector.speed || 0) - detector.opts.startSpeed) / 10));
+  reach += ((detector.state === 'active' ? fast : 0) - reach) * (detector.state === 'active' ? 0.5 : 0.15);
+  if (fp) shoulder.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
+  else {
+    const c = Math.cos(bodyYaw), sn = Math.sin(bodyYaw), sx = side * 0.26;
+    shoulder.set(player.position.x + sx * c, 1.38, player.position.z - sx * sn);
+  }
+  hand.copy(shoulder).addScaledVector(shaftDir, (fp ? 0.35 : 0.5) + reach * TUNE.armReach);
   hand.y = Math.max(hand.y, 0.55);
   racket.position.copy(hand);
   player.visible = !fp;

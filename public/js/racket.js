@@ -98,6 +98,7 @@ export class SwingDetector {
     this.pose.toWorld([rb * D2R, rg * D2R, ra * D2R], this.w);
     if (ok3(sample.acc)) this.pose.toWorld(sample.acc, this.a); else this.a.set(0, 0, 0);
     const speed = this.w.length();
+    this.speed = speed;
 
     if (this.state === 'idle') {
       if (speed >= o.startSpeed && t - this.quietSince >= 0) {
@@ -167,29 +168,3 @@ export class SwingDetector {
   }
 }
 
-// Racket position from the phone's acceleration (gravity removed). Phones
-// cannot track position for long: integrating acceleration drifts within a
-// second. So this follows quick moves (a push forward, a lift, a step back)
-// and then glides back to the rest point. Result in metres, world frame.
-export class RacketShift {
-  constructor(pose, opts = {}) {
-    this.pose = pose;
-    this.opts = { damp: 0.6, home: 1.0, max: 0.9, ...opts }; // s, s, m
-    this.v = new THREE.Vector3();
-    this.p = new THREE.Vector3();
-    this.a = new THREE.Vector3();
-  }
-
-  feed(sample) {
-    const { damp, home, max } = this.opts;
-    if (!ok3(sample.acc) || !this.pose.hasOrientation) return;
-    const dt = Math.min(0.05, Math.max(0.004, (sample.interval || 16) / 1000));
-    this.pose.toWorld(sample.acc, this.a);
-    if (this.a.lengthSq() < 0.04) this.a.set(0, 0, 0);     // ignore sensor noise when still
-    this.v.addScaledVector(this.a, dt).multiplyScalar(Math.exp(-dt / damp));
-    this.p.addScaledVector(this.v, dt).multiplyScalar(Math.exp(-dt / home));
-    if (this.p.length() > max) this.p.setLength(max);
-  }
-
-  reset() { this.v.set(0, 0, 0); this.p.set(0, 0, 0); }
-}
