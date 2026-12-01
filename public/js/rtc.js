@@ -31,9 +31,13 @@ export class PeerLink extends EventTarget {
     pc.onconnectionstatechange = () => {
       if (pc !== this.pc) return;
       this.emit('state', pc.connectionState);
+      if (pc.connectionState === 'connected') this.failures = 0;
       if (pc.connectionState === 'failed') {
-        // Retry with a fresh ICE gathering; TURN (if configured) gets another chance.
-        if (this.role === 'host') this.start();
+        this.failures = (this.failures || 0) + 1;
+        this.iceReport().then((r) => { this.lastReport = r; this.emit('ice-report', r); });
+        // Retry with a fresh ICE gathering a couple of times, then stop: a
+        // network that blocks direct links will not change by retrying.
+        if (this.role === 'host' && this.failures < 3) setTimeout(() => this.start(), 500);
       }
     };
     pc.ondatachannel = (e) => this.setupChannel(e.channel);
@@ -100,6 +104,32 @@ export class PeerLink extends EventTarget {
     const local = stats.get(pair.localCandidateId);
     const remote = stats.get(pair.remoteCandidateId);
     return { local: local?.candidateType, remote: remote?.candidateType };
+  }
+
+  // Why ICE failed: which kinds of addresses each side offered and how far the
+  // candidate pairs got. "host" = local address, "srflx" = public address seen
+  // by STUN, "relay" = TURN. Families v4/v6; mDNS = hidden .local address.
+  async iceReport() {
+    if (!this.pc) return null;
+    const stats = await this.pc.getStats();
+    const kind = (c) => {
+      const a = c.address || c.ip || '';
+      const fam = a.endsWith('.local') ? 'mDNS' : a.includes(':') ? 'v6' : a ? 'v4' : '?';
+      return `${c.candidateType}/${fam}${c.protocol === 'tcp' ? '/tcp' : ''}`;
+    };
+    const count = (list) => Object.entries(list.reduce((m, k) => ((m[k] = (m[k] || 0) + 1), m), {}))
+      .map(([k, n]) => (n > 1 ? `${k}×${n}` : k)).join(', ') || 'none';
+    const local = [], remote = [], pairs = {};
+    stats.forEach((s) => {
+      if (s.type === 'local-candidate') local.push(kind(s));
+      else if (s.type === 'remote-candidate') remote.push(kind(s));
+      else if (s.type === 'candidate-pair') pairs[s.state] = (pairs[s.state] || 0) + 1;
+    });
+    return {
+      local: count(local), remote: count(remote),
+      pairs: Object.entries(pairs).map(([k, n]) => `${k} ${n}`).join(', ') || 'none',
+      turn: config.iceServers.some((s) => [].concat(s.urls).some((u) => u.startsWith('turn'))),
+    };
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }

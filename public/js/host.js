@@ -49,7 +49,17 @@ export function connectPhone({ qrEl, urlEl, onStatus = () => {}, onMotion = () =
     onStatus(stats.hello?.streaming ? 'Phone connected' : 'Phone connected, tap Start on the phone', 'on');
   });
   link.addEventListener('state', (e) => {
-    if (['disconnected', 'failed', 'closed'].includes(e.detail)) { stats.connected = false; onStatus(`Phone ${e.detail}`, 'bad'); }
+    if (['disconnected', 'closed'].includes(e.detail)) { stats.connected = false; onStatus(`Phone ${e.detail}`, 'bad'); }
+    if (e.detail === 'failed') stats.connected = false;
+  });
+  link.addEventListener('ice-report', (e) => {
+    const r = e.detail;
+    stats.iceReport = r;
+    console.warn('ICE failed', r);
+    if (!r) return;
+    const giveUp = link.failures >= 3;
+    onStatus(`Phone failed to link${giveUp ? '' : ', retrying…'} (this screen: ${r.local} · phone: ${r.remote} · pairs: ${r.pairs})`
+      + (giveUp ? '. Try the phone on the same Wi-Fi as this computer, then reload.' : ''), 'bad');
   });
   link.addEventListener('peer-left', () => { stats.connected = false; onStatus('Phone left. Scan again or reopen the page on the phone.', 'bad'); });
 

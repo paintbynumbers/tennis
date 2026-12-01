@@ -77,6 +77,10 @@ link.addEventListener('open', async () => {
 link.addEventListener('state', (e) => {
   if (e.detail === 'disconnected' || e.detail === 'failed') { connected = false; setStatus('Connection lost, reconnecting…', true); $('link').textContent = e.detail; }
 });
+link.addEventListener('ice-report', (e) => {
+  const r = e.detail; if (!r || connected) return;
+  setStatus(`Could not link to the game screen. Phone: ${r.local} · screen: ${r.remote} · pairs: ${r.pairs}`, true);
+});
 link.addEventListener('peer-left', () => { connected = false; setStatus('Game screen closed. Waiting for it to come back…', true); });
 link.addEventListener('control', (e) => {
   const msg = JSON.parse(e.detail);
