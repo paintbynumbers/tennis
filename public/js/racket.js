@@ -89,6 +89,8 @@ export class SwingDetector {
     this.q = new THREE.Quaternion();
     this.sh = new THREE.Vector3();
     this.hv = new THREE.Vector3();
+    this.shNow = new THREE.Vector3();
+    this.shPrev = null;
   }
 
   feed(sample, t) {
@@ -98,24 +100,27 @@ export class SwingDetector {
     const [ra, rb, rg] = sample.rot;
     this.pose.toWorld([rb * D2R, rg * D2R, ra * D2R], this.w);
     if (ok3(sample.acc)) this.pose.toWorld(sample.acc, this.a); else this.a.set(0, 0, 0);
+    // Racket head motion from the orientation (the same source as the racket
+    // pose, so it can't disagree with it): how the shaft tip moved since the
+    // last sample. Gives the swing path and tells which face meets the ball.
+    this.shNow.set(0, 1, 0).applyQuaternion(this.pose.quaternion(this.q));
+    if (this.shPrev) this.hv.subVectors(this.shNow, this.shPrev); else this.hv.set(0, 0, 0);
+    this.shPrev = (this.shPrev || new THREE.Vector3()).copy(this.shNow);
     const speed = this.w.length();
 
     if (this.state === 'idle') {
       if (speed >= o.startSpeed && t - this.quietSince >= 0) {
         this.state = 'active';
-        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, pathW: 0, n: 0, q: new THREE.Quaternion() };
+        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, pathW: 0, n: 0, q: new THREE.Quaternion(), hv: new THREE.Vector3() };
       } else return null;
     }
 
     if (this.state === 'active') {
       const s = this.s;
       s.n++;
-      // Swing path from the gyro, not the accelerometer: the racket head moves
-      // along rotation × shaft, so its vertical share says low-to-high (+) or
-      // high-to-low (-). Faster samples weigh more, so the path near contact wins.
-      // (Averaged acceleration was ~0 for a real low-to-high swing: the racket
-      // speeds up upwards and then slows down again.)
-      const hv = this.hv.crossVectors(this.w, this.sh.set(0, 1, 0).applyQuaternion(this.pose.quaternion(this.q)));
+      // Swing path: the vertical share of the racket head's motion, low-to-high (+)
+      // or high-to-low (-). Faster samples weigh more, so the path near contact wins.
+      const hv = this.hv;
       const m = hv.length();
       if (m > 1e-6) { s.lift += hv.y * m; s.pathW += m * m; }
       // How far the racket shaft has turned about the vertical (counter-clockwise +).
@@ -130,6 +135,7 @@ export class SwingDetector {
       if (speed > s.peak) {
         s.peak = speed; s.tPeak = t;
         this.pose.quaternion(s.q);
+        if (m > 1e-6) s.hv.copy(hv);
       }
       if (speed < s.peak * o.releaseRatio || t - s.start > 0.8) {
         this.state = 'cooldown';
@@ -160,9 +166,11 @@ export class SwingDetector {
     // above (right to left) is a right-hander's forehand, whichever face hits.
     const shaft = new THREE.Vector3(0, 1, 0).applyQuaternion(s.q);
     const type = shaft.y > this.opts.smashShaftUp ? 'smash' : s.turn * handedSign >= 0 ? 'forehand' : 'backhand';
-    // Racket face normal at contact, taken on the side facing the net.
+    // Racket face normal at contact, taken on the face that meets the ball: the
+    // one facing the way the racket head moves. So either side of the phone, on
+    // a forehand or a backhand, gives the same answer for the same racket angle.
     const n = new THREE.Vector3(0, 0, 1).applyQuaternion(s.q);
-    if (n.z > 0) n.negate();
+    if (s.hv.lengthSq() > 1e-12 ? n.dot(s.hv) < 0 : n.z > 0) n.negate();
     const faceTilt = Math.asin(Math.max(-1, Math.min(1, n.y))) / D2R;        // + open (face up), - closed
     const faceYaw = Math.atan2(-n.x, -n.z) / D2R;                             // + towards the left
     const pathDeg = s.pathW > 0 ? Math.asin(Math.max(-1, Math.min(1, s.lift / s.pathW))) / D2R : 0;

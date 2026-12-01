@@ -37,11 +37,12 @@ function sampleFrom(qPrev, q, t, lift = 0) {
 }
 
 // A swing turning the racket about `axis` from angle a0 to a1 (degrees) in 0.3 s, fastest in the middle.
-function run({ face = 'A', axis = [0, 1, 0], a0 = -150, a1 = 30, handed = 'right', count = 2 } = {}) {
+function run({ face = 'A', axis = [0, 1, 0], a0 = -150, a1 = 30, handed = 'right', count = 2, roll = 0 } = {}) {
   const pose = new RacketPose();
   const swings = [];
   const det = new SwingDetector(pose, (s) => swings.push(s), { handed });
-  const q0 = ready(face);
+  // roll: turn the racket about its own shaft (tilts the face up or down).
+  const q0 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), roll * Math.PI / 180).multiply(ready(face));
   const ax = new THREE.Vector3(...axis);
   const at = (deg) => new THREE.Quaternion().setFromAxisAngle(ax, deg * Math.PI / 180).multiply(q0);
   let t = 0, prev = q0.clone();
@@ -77,8 +78,23 @@ assert.equal(types(run({ handed: 'left' })), 'backhand,backhand', 'left-hander: 
 const up = run({ axis: [0.5, 1, 0] });
 assert.equal(types(up), 'forehand,forehand', 'low-to-high forehand');
 for (const s of up) assert.ok(s.pathDeg > 15, `low-to-high path ${s.pathDeg}`);
+for (const o of [{ face: 'B', axis: [0.5, 1, 0] }, { a0: 150, a1: -30, axis: [-0.5, 1, 0] }, { face: 'B', a0: 150, a1: -30, axis: [-0.5, 1, 0] }]) {
+  for (const s of run(o)) assert.ok(s.pathDeg > 15, `low-to-high path, other face / backhand ${JSON.stringify(o)} ${s.pathDeg}`);
+}
 const down = run({ axis: [-0.5, 1, 0] });
 for (const s of down) assert.ok(s.pathDeg < -15, `high-to-low path ${s.pathDeg}`);
+// Face angle is read from the face that meets the ball: the other side of the
+// phone gives the same tilt, and the same racket angle is open on one wing and
+// closed on the other.
+const tilt = (o) => { const sw = run({ count: 1, ...o }); return sw[0].faceTilt; };
+for (const roll of [20, -20]) {
+  const fa = tilt({ roll }), fb = tilt({ roll, face: 'B' });
+  const ba = tilt({ roll, a0: 150, a1: -30 }), bb = tilt({ roll, face: 'B', a0: 150, a1: -30 });
+  console.log(`roll ${roll}: forehand ${fa.toFixed(1)} / ${fb.toFixed(1)}, backhand ${ba.toFixed(1)} / ${bb.toFixed(1)}`);
+  assert.ok(Math.abs(fa) > 10, `tilt shows up (${fa})`);
+  assert.ok(Math.abs(fa - fb) < 2 && Math.abs(ba - bb) < 2, 'both phone faces give the same tilt');
+  assert.ok(Math.abs(fa + ba) < 2, 'the same racket angle is open on one wing and closed on the other');
+}
 // Overhead: racket turns about the sideways axis from behind the head, over the top, forwards.
 const smash = run({ axis: [1, 0, 0], a0: 200, a1: 20 });
 assert.equal(types(smash), 'smash,smash', `overhead swing is a smash (shaft up ${smash.map((s) => s.shaftUp.toFixed(2))})`);
