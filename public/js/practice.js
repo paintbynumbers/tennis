@@ -23,8 +23,10 @@ const TUNE = {
   timingAim: 110,         // degrees of aim change per second of early/late
   faceAim: 0.3,           // share of racket face direction added to aim
   faceDepth: 0.3,         // degrees of launch angle per degree of face tilt (open = higher)
-  pathHeight: 1.2,        // degrees of launch angle per 10° of low-to-high swing path
-  sliceUpCancel: 2.5,     // swing path (tens of degrees up) that turns an open face from slice into height
+  pathHeight: 0.5,        // degrees of launch angle per degree of low-to-high path beyond lobPathFrom
+  lobPathFrom: 10,        // degrees of low-to-high path before the path itself starts adding height
+  sliceLobFrom: 35,       // degrees open: beyond this, a downward swing lifts the ball (slice lob) instead of skimming it
+  sliceLobDepth: 0.5,     // degrees of launch angle per degree open beyond sliceLobFrom on a downward swing
   highBallFrom: 7,        // degrees above a neutral swing that the panel calls a high ball
   maxLaunch: 40,          // degrees: highest launch angle
   heightSlows: 1.7,       // % of ball speed taken off per degree above a neutral swing
@@ -33,8 +35,7 @@ const TUNE = {
   smashHeight: 2.6,       // contact height for high balls (overhead)
   smashDist: 13,          // m from contact to bounce for a smash
   smashFaceDepth: 0.08,   // face tilt matters much less on a smash (the face naturally points up)
-  sliceFrom: 12,          // degrees of open face before it starts adding backspin
-  slicePerDeg: 14,        // rad/s of backspin per degree of open face beyond that
+  openBackspin: 4,        // rad/s of backspin per degree of open face (beyond 3°)
   closedTopspin: 8,       // rad/s of extra topspin per degree of closed face (brushing up the back of the ball)
   closedSafe: 10,         // degrees of closed face that topspin absorbs
   closedDepth: 0.3,       // extra degrees down per degree closed beyond that
@@ -45,8 +46,8 @@ const TUNE = {
   smashBase: 18,          // m/s smash speed from a minimum swing
   smashPerRad: 1.4,       // m/s more per rad/s on a smash
   smashSpin: 40,          // rad/s topspin on a smash
-  topspinBase: 140,       // rad/s topspin of a level swing with a neutral face
-  liftSpin: 30,           // rad/s topspin per 10° of low-to-high swing path
+  topspinBase: 0,         // rad/s spin of a level swing with a square face (flat)
+  pathSpin: 12,           // rad/s of topspin per degree of low-to-high path (high to low gives backspin)
   maxAim: 28,             // degrees: widest sideways aim
   machine: [
     { speed: 15, spin: 80, every: 3.6 },
@@ -313,17 +314,15 @@ function hitBall(s, dt) {
   const from = rally.actualCross ? rally.actualCross.p : [...ball.p];
   from[1] = Math.max(from[1], 0.3);
   const tilt = s.hasOrientation ? s.faceTilt : 0;
-  const up = Math.max(0, s.lift);
-  // An open face slices only on a level or downward swing; brushing up with an
-  // open face lifts the ball instead.
-  const sliceShare = THREE.MathUtils.clamp(1 - up / TUNE.sliceUpCancel, 0, 1);
-  // Spin: a low-to-high path and a slightly closed face add topspin; a clearly
-  // open face on a level or downward swing adds backspin (slice).
+  const path = (s.lift || 0) * 10;                        // swing path in degrees: + low to high, - high to low
+  // Spin comes mainly from the swing path: up = topspin, down = backspin, level
+  // = almost none. The face adds to it: closed brushes up (topspin), open cuts
+  // under (backspin).
   let topspin;
   if (smash) topspin = TUNE.smashSpin;
   else {
-    const open = Math.max(0, tilt - TUNE.sliceFrom), closed = Math.max(0, -tilt - 3);
-    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + s.lift * TUNE.liftSpin + closed * TUNE.closedTopspin - open * TUNE.slicePerDeg * sliceShare, -180, 480);
+    const open = Math.max(0, tilt - 3), closed = Math.max(0, -tilt - 3);
+    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + path * TUNE.pathSpin + closed * TUNE.closedTopspin - open * TUNE.openBackspin, -180, 480);
   }
   const spinOf = (dir) => spinFor(dir, topspin);
   let shotSpeed = speed;
@@ -334,12 +333,14 @@ function hitBall(s, dt) {
   let elev = neutral;
   if (smash) elev += tilt * TUNE.smashFaceDepth;
   else {
-    // Height comes from the face angle and the swing path together: an open face
-    // and a low-to-high path both send the ball higher. On a slice the open face
-    // goes into backspin instead of height.
-    let heightTilt = tilt <= TUNE.sliceFrom ? tilt : TUNE.sliceFrom + (tilt - TUNE.sliceFrom) * (1 - sliceShare);
-    if (topspin < 0) heightTilt = Math.min(heightTilt, 0);
-    elev += THREE.MathUtils.clamp(heightTilt, -35, 40) * TUNE.faceDepth + s.lift * TUNE.pathHeight;
+    // Height comes from the face and the path together. A steep low-to-high
+    // path lifts the ball whatever the face (topspin lob). On a downward swing an
+    // open face goes into backspin, not height, until it is very open (slice lob).
+    const down = THREE.MathUtils.clamp(-path / 10, 0, 1);
+    const faceHeight = tilt > 0
+      ? tilt * TUNE.faceDepth * (1 - down) + Math.max(0, tilt - TUNE.sliceLobFrom) * TUNE.sliceLobDepth * down
+      : tilt * TUNE.faceDepth;
+    elev += THREE.MathUtils.clamp(faceHeight, -35, 40) + Math.max(0, path - TUNE.lobPathFrom) * TUNE.pathHeight;
     // A face closed past ~10 degrees drives the ball down hard: topspin can't save a badly closed face.
     elev += Math.min(0, tilt + TUNE.closedSafe) * TUNE.closedDepth;
     elev = Math.min(elev, TUNE.maxLaunch);

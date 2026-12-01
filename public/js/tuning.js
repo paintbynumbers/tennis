@@ -1,7 +1,7 @@
 // Tuning panel: a slider for each swing-to-ball setting. Changes apply at
 // once and are saved in this browser (only values that differ from the
 // defaults). "Copy settings" puts the changed values on the clipboard as JSON.
-const KEY = 'tennis.tune.v1';
+const KEY = 'tennis.tune.v2'; // v2: spin and height model from the swing path (old saved values no longer fit)
 
 // [object, key, label, min, max, step, hint]
 export function tuningSpec(T, S) {
@@ -30,20 +30,21 @@ export function tuningSpec(T, S) {
       [T, 'netAssist', 'Net help (°)', 0, 5, 0.25, 'A ball that clears the tape with this much more lift is helped over. 0 = no help.'],
     ]],
     ['Spin', [
-      [T, 'topspinBase', 'Base topspin (rad/s)', -100, 400, 5, 'Spin of a level swing with a neutral face. 100 rad/s ≈ 950 rpm.'],
-      [T, 'liftSpin', 'Topspin from upward swing', 0, 80, 1, 'rad/s per 10° of low-to-high swing path.'],
+      [T, 'pathSpin', 'Spin from swing path', 0, 30, 0.5, 'rad/s per degree of path: low to high = topspin, high to low = backspin. 100 rad/s ≈ 950 rpm.'],
       [T, 'closedTopspin', 'Topspin from closed face', 0, 30, 0.5, 'rad/s per degree the face is closed (beyond 3°).'],
+      [T, 'openBackspin', 'Backspin from open face', 0, 30, 0.5, 'rad/s per degree the face is open (beyond 3°).'],
+      [T, 'topspinBase', 'Spin of a level, square swing (rad/s)', -100, 300, 5, '0 = a flat ball. Positive adds topspin to every swing.'],
     ]],
     ['Height', [
-      [T, 'pathHeight', 'Height from upward swing', 0, 4, 0.05, 'Degrees of launch angle per 10° of low-to-high swing path.'],
+      [T, 'lobPathFrom', 'Upward path before it adds height (°)', 0, 40, 1, 'A low-to-high path steeper than this starts lifting the ball (topspin lob), whatever the face.'],
+      [T, 'pathHeight', 'Height from steep upward swing', 0, 2, 0.05, 'Degrees of launch angle per degree of path beyond the setting above.'],
       [T, 'heightSlows', 'Pace taken off by height (%/°)', 0, 5, 0.1, 'Ball speed lost per degree above a neutral swing. Lower = high balls fly longer.'],
       [T, 'maxLaunch', 'Highest launch angle (°)', 15, 60, 1, 'Upper limit for how steeply the ball can leave the racket.'],
       [T, 'highBallFrom', '"High ball" label from (°)', 2, 20, 0.5, 'The panel calls a shot a high ball when it leaves this much above a neutral swing.'],
     ]],
     ['Slice', [
-      [T, 'sliceFrom', 'Face open before slice (°)', 0, 40, 1, 'An open face beyond this starts adding backspin on a level or downward swing.'],
-      [T, 'slicePerDeg', 'Backspin per degree open', 0, 40, 0.5, 'rad/s of backspin per degree beyond the slice threshold.'],
-      [T, 'sliceUpCancel', 'Upward swing that cancels slice', 0.5, 8, 0.25, 'Low-to-high swing path, in tens of degrees (2.5 = 25°), at which an open face gives height instead of backspin.'],
+      [T, 'sliceLobFrom', 'Face open for a slice lob (°)', 10, 70, 1, 'On a high-to-low swing, a face open beyond this lifts the ball (slice lob) instead of skimming it low.'],
+      [T, 'sliceLobDepth', 'Slice lob height', 0, 2, 0.05, 'Degrees of launch angle per degree open beyond the slice lob setting.'],
     ]],
     ['Smash', [
       [T, 'smashDist', 'Smash length (m)', 8, 20, 0.5, 'Distance from contact to bounce for a smash.'],

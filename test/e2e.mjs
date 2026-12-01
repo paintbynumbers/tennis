@@ -69,7 +69,7 @@ try {
     await slider.fill('0.3');
     const v = await host.evaluate(() => window.__practice.TUNE.timingWindow);
     if (v !== 0.3) throw new Error(`tuning slider did not apply (${v})`);
-    const stored = await host.evaluate(() => localStorage.getItem('tennis.tune.v1'));
+    const stored = await host.evaluate(() => localStorage.getItem('tennis.tune.v2'));
     console.log('tuning saved:', stored);
     if (!stored.includes('timingWindow')) throw new Error('tuning not saved');
     await host.click('#tune [data-a=reset]');
