@@ -138,6 +138,9 @@ try {
     const r = await host.evaluate(() => ({ phase: window.__practice.rally.phase, last: window.__practice.results.at(-1) }));
     console.log('rally: after your shot ->', JSON.stringify(r));
     if (r.phase !== 'incoming') throw new Error('the opponent should return a ball hit back to the middle');
+    const score = await host.evaluate(() => ({ text: document.getElementById('score-call').textContent, shown: !document.getElementById('score').hidden }));
+    console.log('scoreboard:', JSON.stringify(score));
+    if (!score.shown) throw new Error('the scoreboard should show in rally mode');
   }
 
   // Serve practice: toss, then a serve at the dropping ball lands in the diagonal box, both sides.

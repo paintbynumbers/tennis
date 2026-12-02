@@ -53,11 +53,15 @@ export function step(b, dt, events = []) {
     if (b.v[1] < 0) {
       if (b.bounces === 0) b.firstBounce = [b.p[0], b.p[2]];
       b.bounces++;
-      b.v[1] = -b.v[1] * RESTITUTION;
-      // Topspin kicks forward on the bounce, backspin checks up.
-      const kick = 0.004;
-      b.v[0] = b.v[0] * FRICTION - kick * b.w[2] * 10;
-      b.v[2] = b.v[2] * FRICTION + kick * b.w[0] * 10;
+      // Spin about the axis across the flight: + topspin, - backspin.
+      const vh = Math.hypot(b.v[0], b.v[2]);
+      const top = vh > 1e-6 ? (b.w[0] * b.v[2] - b.w[2] * b.v[0]) / vh : 0;
+      // Topspin keeps more pace and kicks up a little higher; backspin (slice)
+      // loses a bit more pace and stays low, but always skids on forwards.
+      b.v[1] = -b.v[1] * RESTITUTION * (1 + Math.max(-0.15, Math.min(0.1, top * 0.0005)));
+      const keep = FRICTION * (1 + Math.max(-0.22, Math.min(0.15, top * 0.0012)));
+      b.v[0] *= keep;
+      b.v[2] *= keep;
       b.w = b.w.map((x) => x * 0.5);
       events.push('bounce');
       if (Math.abs(b.v[1]) < 0.4) { b.v[1] = 0; b.done = true; }

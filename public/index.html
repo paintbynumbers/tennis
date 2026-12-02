@@ -52,6 +52,13 @@
   .tune-row small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.35; }
   .tune-val { font-variant-numeric: tabular-nums; color: var(--muted); }
   .tune-row.changed .tune-label, .tune-row.changed .tune-val { color: var(--accent); }
+  #score { top: 16px; left: 50%; transform: translateX(-50%); padding: 8px 14px; font-variant-numeric: tabular-nums; }
+  #score[hidden] { display: none; }
+  #score table { border-collapse: collapse; }
+  #score td { padding: 1px 6px; text-align: center; color: var(--muted); }
+  #score td:first-child { text-align: left; color: var(--fg); font-weight: 600; padding-left: 0; }
+  #score td.cur { color: var(--accent); font-weight: 700; }
+  #score-call { text-align: center; font-weight: 700; margin-top: 4px; }
   @media (max-width: 760px) { #hud, #help { display: none; } }
 </style>
 </head>
@@ -106,6 +113,11 @@
 </div>
 
 <div class="panel" id="tune" hidden aria-label="Tuning"></div>
+
+<div class="panel" id="score" hidden>
+  <table id="score-table"></table>
+  <div id="score-call"></div>
+</div>
 
 <div id="result"></div>
 

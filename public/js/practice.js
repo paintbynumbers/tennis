@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { connectPhone } from './host.js';
 import { RacketPose, SwingDetector } from './racket.js';
 import { tuningSpec, setupTuning } from './tuning.js';
+import { newMatch, addPoint, pointCall } from './score.js';
 import { COURT, BALL_RADIUS, newBall, step, solveElevation, velocity, spinFor, predictBounce } from './physics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -210,7 +211,7 @@ const setView = (v) => { view = v; $('view').value = v; store.set('tennis.view',
 $('view').onchange = (e) => setView(e.target.value);
 let ballMode = store.get('tennis.balls', 'ground');
 $('balls').value = ballMode;
-$('balls').onchange = (e) => { ballMode = e.target.value; store.set('tennis.balls', ballMode); };
+$('balls').onchange = (e) => { ballMode = e.target.value; store.set('tennis.balls', ballMode); if (ballMode === 'rally') match = newMatch(); showScore(); };
 
 // ---------- Game state ----------
 let level = 1;
@@ -260,7 +261,7 @@ function feedBall(now, opts = {}) {
     const target = opts.target || [rand(-3.0, 3.0), rand(COURT.serviceLine + 0.5, COURT.halfLength - 2.2)];
     const dx = target[0] - from[0], dz = target[1] - from[2];
     const heading = Math.atan2(dx, dz) * 180 / Math.PI;   // towards +z
-    const spinOf = (dir) => spinFor(dir, m.spin);
+    const spinOf = (dir) => spinFor(dir, opts.spin ?? m.spin);
     // solveElevation works in the "towards -z" frame; mirror z for a ball heading to +z.
     const elev = solveElevation([from[0], from[1], -from[2]], -heading, m.speed, spinOf, Math.hypot(dx, dz));
     v = velocity(-heading, elev, m.speed);
@@ -422,12 +423,34 @@ function showSwing(s) {
   $('h-timing').textContent = '–';
 }
 
+let match = newMatch();
+const YOUR_POINT = ['WINNER', 'CPU NET', 'CPU OUT'];
+function showScore() {
+  $('score').hidden = ballMode !== 'rally';
+  const row = (i) => `<td>${i ? 'Computer' : 'You'}</td>${match.sets.map((g) => `<td>${g[i]}</td>`).join('')}<td class="cur">${match.games[i]}</td>`;
+  $('score-table').innerHTML = `<tr>${row(0)}</tr><tr>${row(1)}</tr>`;
+  $('score-call').textContent = match.winner != null ? (match.winner ? 'Computer wins the match' : 'You win the match!') : (match.tiebreak ? 'Tiebreak ' : '') + pointCall(match);
+}
+// Rally mode: every finished rally is a point for someone.
+function scorePoint(result) {
+  if (match.winner != null) match = newMatch();
+  const w = YOUR_POINT.includes(result) ? 0 : 1;
+  const done = addPoint(match, w);
+  showScore();
+  const who = w ? 'Computer' : 'You';
+  return done === 'match' ? `${who.toUpperCase()} WIN${w ? 'S' : ''} THE MATCH` : done === 'set' ? `SET ${who.toUpperCase()}` : done === 'game' ? `GAME ${who.toUpperCase()}` : result;
+}
+debug.match = () => match;
+showScore();
+
 function finishRally(result, cls) {
   debug.results.push(result);
+  if (ballMode === 'rally') { const text = scorePoint(result); if (text !== result) { flash(text, cls); flashHold = true; } }
   debug.bounces = (debug.bounces || []).concat([ball?.firstBounce && ball.firstBounce.map((v) => +v.toFixed(2))]);
   if (result === 'IN' || result === 'DEEP') { session.in++; session.streak++; } else session.streak = 0;
   updateSession();
-  flash(result, cls);
+  if (!flashHold) flash(result, cls);
+  flashHold = false;
   rally.phase = 'done';
   rally.wait = 1.4;
   nextFeed = ballMode === 'rally' ? 1.6 : TUNE.machine[level].every - 1.2;
@@ -440,7 +463,7 @@ function updateSession() {
   $('s-streak').textContent = session.streak;
 }
 
-let flashTimer = 0;
+let flashTimer = 0, flashHold = false;
 function flash(text, cls) {
   const el = $('result');
   el.textContent = text;
@@ -530,8 +553,12 @@ function cpuReturn(now) {
       : k < 0.75 ? [Math.sign(target[0] || 1) * (COURT.singlesHalfWidth + rand(0.4, 1.2)), target[1]]
       : [target[0], rand(-1.5, -0.5)];                     // short of the net: hits the tape
   }
-  feedBall(now, { from: [...ball.p], target });
+  // Mix of shots: topspin, flat or slice.
+  const k = Math.random(), m = TUNE.machine[level];
+  const spin = k < 0.5 ? m.spin * 1.4 + 40 : k < 0.75 ? 20 : -rand(80, 160);
+  feedBall(now, { from: [...ball.p], target, spin });
   rally.cpu = true;
+  rally.cpuShot = k < 0.5 ? 'topspin' : k < 0.75 ? 'flat' : 'slice';
 }
 function cpuFeed(now) {
   cpuSwingT = 0;
