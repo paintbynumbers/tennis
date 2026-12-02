@@ -55,9 +55,9 @@ export function tuningSpec(T, S) {
       [T, 'smashSpin', 'Smash topspin (rad/s)', -100, 200, 5, 'Spin on a smash.'],
     ]],
     ['Serve', [
-      [T, 'tossFrom', 'Toss flick strength (m/s²)', 4, 25, 0.5, 'An upward phone flick stronger than this tosses the ball.'],
-      [T, 'tossHeight', 'Toss height per flick', 0, 0.4, 0.01, 'Metres of extra toss height per m/s² of flick beyond the threshold.'],
-      [T, 'handFollow', 'Ball in hand follows phone', 0, 4, 0.1, 'How much the ball in hand moves down and up with the phone before the toss.'],
+      [T, 'tossPitch', 'Toss release angle (°)', -30, 60, 1, 'Raising the phone past this angle above level lets the ball go.'],
+      [T, 'tossRate', 'Toss raise speed (°/s)', 20, 400, 5, 'The phone must be rising at least this fast when it passes the release angle.'],
+      [T, 'tossHeight', 'Toss height per speed', 0, 1.5, 0.05, 'Metres of extra toss height per 100°/s faster raise.'],
       [T, 'tossFront', 'Toss in front (m)', 0, 1, 0.05, 'How far in front of the body the ball is tossed.'],
       [T, 'serveBase', 'Serve speed, slowest swing (m/s)', 15, 50, 0.5, 'Serve speed for a swing just over the threshold.'],
       [T, 'servePerRad', 'Serve speed per racket speed', 0, 3, 0.05, 'Extra m/s per rad/s of racket speed.'],

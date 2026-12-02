@@ -21,10 +21,9 @@ const TUNE = {
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
   serveX: 0.8,             // m from the centre mark where the server stands
-  tossRelease: 1.7,       // m: ball leaves the hand at this height
-  tossFrom: 9,            // m/s² of upward phone flick that counts as a toss
-  tossHeight: 0.09,       // m of toss rise per m/s² of flick (rise = 0.4 m + this × (flick - tossFrom))
-  handFollow: 1.5,        // how much the ball in hand follows the phone's up and down movement
+  tossPitch: 15,          // degrees above level: raising the phone past this lets the ball go
+  tossRate: 100,          // degrees/s: the phone must be rising at least this fast to toss
+  tossHeight: 0.3,        // m of extra toss height per 100°/s faster than that (rise = 0.6 m + ...)
   tossFront: 0.35,        // m in front of the body the ball is tossed
   serveBase: 30,          // m/s serve speed for a swing just over the threshold
   servePerRad: 1.3,       // extra m/s per rad/s of racket speed
@@ -141,6 +140,12 @@ player.add(upper);
 const legs = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.6, 4, 10), new THREE.MeshLambertMaterial({ color: 0x1d3557 }));
 legs.position.y = 0.42; legs.castShadow = true; player.add(legs);
 scene.add(player);
+// Free (tossing) hand and arm, shown in serve practice.
+const skinMat = new THREE.MeshLambertMaterial({ color: 0xe8b996 });
+const freeHand = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), skinMat);
+const freeArm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1, 8), bodyMat);
+freeHand.castShadow = freeArm.castShadow = true;
+scene.add(freeHand, freeArm);
 
 const racket = new THREE.Group();
 const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.28), new THREE.MeshLambertMaterial({ color: 0x222222 }));
@@ -184,7 +189,7 @@ function setStatus(text, state) {
 }
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
-  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); watchToss(s); },
+  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); watchToss(s, t); },
   onControl: (msg) => { if (msg.type === 'calibrate') calibrate(); },
 });
 
@@ -220,7 +225,7 @@ function togglePause() { paused = !paused; $('pause').firstChild.textContent = p
 addEventListener('keydown', (e) => {
   if (['SELECT', 'INPUT'].includes(e.target.tagName)) return;
   if (e.key === 'c' || e.key === 'C') calibrate();
-  if (e.key === 't' || e.key === 'T') toss(1.1);
+  if (e.key === 't' || e.key === 'T') toss(1.2);
   if (e.key === 'v' || e.key === 'V') setView(view === 'first' ? 'third' : 'first');
   if (e.key === ' ') { e.preventDefault(); togglePause(); }
 });
@@ -463,8 +468,6 @@ debug.perfectSwing = (type = null, extra = {}) => new Promise((resolve) => {
 // down. Serves alternate between the deuce (right) and ad (left) sides and must
 // land in the diagonal service box.
 let serveSide = 1;                       // +1 deuce (right half), -1 ad
-const tossAcc = new THREE.Vector3();
-let flick = null;                        // peak upward acceleration of a flick in progress
 function serveUpdate(dt) {
   if (rally?.kind !== 'serve') rally = { kind: 'serve', phase: 'ready' };
   if (rally.phase === 'done') { rally.wait -= dt; if (rally.wait <= 0) { rally = { kind: 'serve', phase: 'ready' }; ball = null; } }
@@ -473,36 +476,39 @@ function serveReady() {
   return ballMode === 'serve' && rally?.phase === 'ready'
     && Math.hypot(player.position.x - serveSide * TUNE.serveX, player.position.z - COURT.halfLength - 0.3) < 0.05;
 }
-// The ball rests in the hand before the toss and follows the phone's up and
-// down movement (a dip before the toss), gliding back to rest when still.
-const BALL_IN_HAND_Y = 1.15;
-let handY = 0, handV = 0;
-function ballInHand(out) {
-  const sh = shoulderPos(out);
+// The free hand holds the ball before the toss. It follows the racket's up and
+// down tilt (the phone): pointing down keeps the hand low, raising the phone
+// lifts it. Raising it quickly past the release angle lets the ball go at once.
+let tossLift = 0.5, lastPitch = null, lastPitchT = 0;
+const phonePitch = () => Math.asin(THREE.MathUtils.clamp(new THREE.Vector3(0, 1, 0).applyQuaternion(pose.quaternion(rq2)).y, -1, 1)) * 180 / Math.PI;
+const rq2 = new THREE.Quaternion();
+function tossHand(out, lift = tossLift) {
   const side = handed === 'right' ? 1 : -1;
-  return out.set(sh.x + side * 0.1, Math.max(0.5, BALL_IN_HAND_Y + handY * TUNE.handFollow), player.position.z - TUNE.tossFront + 0.1);
+  return out.set(player.position.x + side * (-0.42 + 0.7 * lift * lift), 0.85 + 1.0 * lift,
+    player.position.z - 0.15 - (TUNE.tossFront - 0.15) * lift);
 }
-// Phone motion: an upward flick with little turning tosses the ball.
-function watchToss(s) {
-  if (!serveReady() || !pose.hasOrientation || !s.acc || detector.state === 'active') { flick = null; handY = handV = 0; return; }
-  pose.toWorld(s.acc, tossAcc);
-  const dt = Math.min(0.05, Math.max(0.004, (s.interval || 16) / 1000));
-  const ay = Math.abs(tossAcc.y) < 0.3 ? 0 : tossAcc.y;
-  handV = (handV + ay * dt) * Math.exp(-dt / 0.3);
-  handY = THREE.MathUtils.clamp((handY + handV * dt) * Math.exp(-dt / 0.6), -0.6, 0.6);
-  if (tossAcc.y > TUNE.tossFrom) flick = Math.max(flick || 0, tossAcc.y);
-  else if (flick != null && tossAcc.y < TUNE.tossFrom * 0.5) { toss(0.4 + (flick - TUNE.tossFrom) * TUNE.tossHeight); flick = null; }
+function ballInHand(out) { return tossHand(out).setY(out.y + 0.06); }
+// Phone motion: the free hand follows; a quick raise past the release angle tosses.
+function watchToss(s, tMs) {
+  if (ballMode !== 'serve' || !pose.hasOrientation) { lastPitch = null; return; }
+  const pitch = phonePitch();
+  tossLift = THREE.MathUtils.clamp((pitch + 60) / 120, 0, 1);
+  const t = tMs / 1000;
+  if (lastPitch != null && t > lastPitchT && serveReady()) {
+    const rate = (pitch - lastPitch) / (t - lastPitchT);     // degrees per second, + = raising
+    if (lastPitch < TUNE.tossPitch && pitch >= TUNE.tossPitch && rate > TUNE.tossRate) {
+      toss(0.6 + (rate - TUNE.tossRate) / 100 * TUNE.tossHeight);
+    }
+  }
+  lastPitch = pitch; lastPitchT = t;
 }
 function toss(rise) {
   if (!serveReady()) return;
   rise = THREE.MathUtils.clamp(rise, 0.3, 3);
-  // Released from the hand, going up to the same top height wherever the hand was.
   const h = ballInHand(new THREE.Vector3());
-  const from = [h.x, h.y, player.position.z - TUNE.tossFront];
-  ball = newBall(from, [0, Math.sqrt(2 * 9.81 * Math.max(0.2, TUNE.tossRelease + rise - h.y)), 0]);
-  handY = handV = 0;
+  ball = newBall([h.x, h.y, h.z], [0, Math.sqrt(2 * 9.81 * rise), 0]);
   rally = { kind: 'serve', phase: 'toss', hit: false, hist: [], tossAt: performance.now() / 1000 };
-  $('h-timing').textContent = `toss ${(TUNE.tossRelease + rise).toFixed(1)} m high`;
+  $('h-timing').textContent = `toss ${(h.y + rise).toFixed(1)} m high`;
 }
 // Ball position at time t during the toss (recorded every frame).
 function tossBallAt(t) {
@@ -670,7 +676,19 @@ function render() {
     blob.scale.setScalar(1 + h * 0.3);
     blob.material.opacity = 0.35 / (1 + h * 0.6);
   }
-  if (ballMode === 'serve' && rally?.kind === 'serve' && rally.phase === 'ready') {
+  const serving = ballMode === 'serve' && rally?.kind === 'serve';
+  freeHand.visible = freeArm.visible = serving && !fp;
+  if (serving) {
+    // Hand from the free shoulder; the arm is a cylinder between the two.
+    tossHand(freeHand.position);
+    const fs = new THREE.Vector3(player.position.x - side * 0.26, 1.38, player.position.z);
+    const mid = fs.clone().add(freeHand.position).multiplyScalar(0.5);
+    const dir = freeHand.position.clone().sub(fs);
+    freeArm.position.copy(mid);
+    freeArm.scale.set(1, dir.length(), 1);
+    freeArm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  }
+  if (serving && rally.phase === 'ready') {
     ballInHand(ballM.position);
     blob.position.set(ballM.position.x, 0.006, ballM.position.z);
   }
