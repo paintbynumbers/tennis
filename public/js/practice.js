@@ -24,6 +24,7 @@ const TUNE = {
   tossRelease: 1.7,       // m: ball leaves the hand at this height
   tossFrom: 9,            // m/s² of upward phone flick that counts as a toss
   tossHeight: 0.09,       // m of toss rise per m/s² of flick (rise = 0.4 m + this × (flick - tossFrom))
+  handFollow: 1.5,        // how much the ball in hand follows the phone's up and down movement
   tossFront: 0.35,        // m in front of the body the ball is tossed
   serveBase: 30,          // m/s serve speed for a swing just over the threshold
   servePerRad: 1.3,       // extra m/s per rad/s of racket speed
@@ -466,26 +467,40 @@ const tossAcc = new THREE.Vector3();
 let flick = null;                        // peak upward acceleration of a flick in progress
 function serveUpdate(dt) {
   if (rally?.kind !== 'serve') rally = { kind: 'serve', phase: 'ready' };
-  if (rally.phase === 'done') { rally.wait -= dt; if (rally.wait <= 0) rally = { kind: 'serve', phase: 'ready' }; }
+  if (rally.phase === 'done') { rally.wait -= dt; if (rally.wait <= 0) { rally = { kind: 'serve', phase: 'ready' }; ball = null; } }
 }
 function serveReady() {
   return ballMode === 'serve' && rally?.phase === 'ready'
     && Math.hypot(player.position.x - serveSide * TUNE.serveX, player.position.z - COURT.halfLength - 0.3) < 0.05;
 }
+// The ball rests in the hand before the toss and follows the phone's up and
+// down movement (a dip before the toss), gliding back to rest when still.
+const BALL_IN_HAND_Y = 1.15;
+let handY = 0, handV = 0;
+function ballInHand(out) {
+  const sh = shoulderPos(out);
+  const side = handed === 'right' ? 1 : -1;
+  return out.set(sh.x + side * 0.1, Math.max(0.5, BALL_IN_HAND_Y + handY * TUNE.handFollow), player.position.z - TUNE.tossFront + 0.1);
+}
 // Phone motion: an upward flick with little turning tosses the ball.
 function watchToss(s) {
-  if (!serveReady() || !pose.hasOrientation || !s.acc || detector.state === 'active') { flick = null; return; }
+  if (!serveReady() || !pose.hasOrientation || !s.acc || detector.state === 'active') { flick = null; handY = handV = 0; return; }
   pose.toWorld(s.acc, tossAcc);
+  const dt = Math.min(0.05, Math.max(0.004, (s.interval || 16) / 1000));
+  const ay = Math.abs(tossAcc.y) < 0.3 ? 0 : tossAcc.y;
+  handV = (handV + ay * dt) * Math.exp(-dt / 0.3);
+  handY = THREE.MathUtils.clamp((handY + handV * dt) * Math.exp(-dt / 0.6), -0.6, 0.6);
   if (tossAcc.y > TUNE.tossFrom) flick = Math.max(flick || 0, tossAcc.y);
   else if (flick != null && tossAcc.y < TUNE.tossFrom * 0.5) { toss(0.4 + (flick - TUNE.tossFrom) * TUNE.tossHeight); flick = null; }
 }
 function toss(rise) {
   if (!serveReady()) return;
   rise = THREE.MathUtils.clamp(rise, 0.3, 3);
-  const sh = shoulderPos(new THREE.Vector3());
-  const side = handed === 'right' ? 1 : -1;
-  const from = [sh.x + side * 0.1, TUNE.tossRelease, player.position.z - TUNE.tossFront];
-  ball = newBall(from, [0, Math.sqrt(2 * 9.81 * rise), 0]);
+  // Released from the hand, going up to the same top height wherever the hand was.
+  const h = ballInHand(new THREE.Vector3());
+  const from = [h.x, h.y, player.position.z - TUNE.tossFront];
+  ball = newBall(from, [0, Math.sqrt(2 * 9.81 * Math.max(0.2, TUNE.tossRelease + rise - h.y)), 0]);
+  handY = handV = 0;
   rally = { kind: 'serve', phase: 'toss', hit: false, hist: [], tossAt: performance.now() / 1000 };
   $('h-timing').textContent = `toss ${(TUNE.tossRelease + rise).toFixed(1)} m high`;
 }
@@ -654,6 +669,10 @@ function render() {
     const h = Math.max(0, ball.p[1]);
     blob.scale.setScalar(1 + h * 0.3);
     blob.material.opacity = 0.35 / (1 + h * 0.6);
+  }
+  if (ballMode === 'serve' && rally?.kind === 'serve' && rally.phase === 'ready') {
+    ballInHand(ballM.position);
+    blob.position.set(ballM.position.x, 0.006, ballM.position.z);
   }
   if (fp) {
     // Eyes of the player; look a little up when a high ball is on its way down.
