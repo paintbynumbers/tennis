@@ -33,6 +33,7 @@ const TUNE = {
   serveBase: 30,          // m/s serve speed for a swing just over the threshold
   servePerRad: 1.3,       // extra m/s per rad/s of racket speed
   serveDepth: 1.3,        // m short of the service line a neutral serve lands
+  serveSideSpin: 4,       // rad/s of sidespin per degree the face is turned sideways on a serve
   serveSpin: 40,          // rad/s topspin of a neutral serve; a low-to-high brush adds more (kick)
   reach: 0.6,             // m: how far the racket strings may be from the ball at contact and still hit it
   timingAim: 110,         // degrees of aim change per second of early/late
@@ -581,9 +582,9 @@ function cpuServeUpdate(now, dt) {
   const playerSet = Math.hypot(player.position.x - serveSide * 2.3, player.position.z - COURT.halfLength - 0.5) < 0.05;
   if (!ball && !(atSpot && playerSet)) return;
   rally.t += dt;
-  if (!ball && rally.t > 0.6) ball = newBall([cpu.position.x - 0.15, 1.8, cpu.position.z + 0.35], [0, 4.2, 0]);
-  if (ball && ball.v[1] < -0.5) {                          // just past the top of the toss: hit it
-    cpuSwingT = 0;
+  if (!ball && rally.t > 0.6) { ball = newBall([cpu.position.x - 0.15, 1.8, cpu.position.z + 0.35], [0, 5.6, 0]); rally.tossT = rally.t; }
+  if (ball && ball.v[1] < 0 && ball.p[1] < 2.85) {         // coming down to its reach: hit it
+    cpu.userData.serveT = 0;
     const tx = serveSide * rand(0.7, COURT.singlesHalfWidth - 0.4), tz = rand(COURT.serviceLine - 2.2, COURT.serviceLine - 0.4);
     let target = [tx, tz];
     if (Math.random() < (secondServe ? TUNE.cpuFault * 0.35 : TUNE.cpuFault)) {
@@ -620,9 +621,22 @@ function cpuMove(dt) {
   const dx = cpuTarget.x - cpu.position.x, dz = cpuTarget.z - cpu.position.z, d = Math.hypot(dx, dz);
   if (d > 1e-4) { const k = Math.min(d, TUNE.cpuSpeed * dt) / d; cpu.position.x += dx * k; cpu.position.z += dz * k; }
   // Swing animation: racket from behind to across in 0.3 s, then back.
+  const arm = cpu.userData.arm;
   cpuSwingT = Math.min(1, cpuSwingT + dt / 0.6);
   const a = cpuSwingT < 0.5 ? -1.2 + 2.6 * (cpuSwingT / 0.5) : 1.4 - 2.6 * ((cpuSwingT - 0.5) / 0.5);
-  cpu.userData.arm.rotation.y = cpuSwingT >= 1 ? -0.3 : a;
+  arm.rotation.set(0, cpuSwingT >= 1 ? -0.3 : a, 0);
+  // Serve: while the ball is tossed the racket goes up behind the head, then
+  // swings up and over through the ball, then back down.
+  const st = cpu.userData.serveT ?? 1;
+  if (rally?.kind === 'cpuserve' && rally.phase === 'cputoss' && rally.tossT != null) {
+    const u = Math.min(1, (rally.t - rally.tossT) / 0.5);
+    arm.rotation.set(-0.9 * u, 0, -1.7 * u);
+  } else if (st < 1) {
+    cpu.userData.serveT = Math.min(1, st + dt / 0.5);
+    const f = st < 0.5 ? st / 0.5 : 1;
+    const back = st < 0.5 ? 0 : (st - 0.5) / 0.5;
+    arm.rotation.set(-0.9 + 2.4 * f, 0, -1.7 * (1 - back));
+  }
 }
 
 // ---------- Serve practice ----------
@@ -697,7 +711,9 @@ function serveSwing(s) {
   if (s.hasOrientation) heading += s.faceYaw * TUNE.faceAim;
   const path = (s.lift || 0) * 10;
   const topspin = THREE.MathUtils.clamp(TUNE.serveSpin + Math.max(0, path) * TUNE.pathSpin * 0.5, -100, 450);
-  const spinOf = (dir) => spinFor(dir, topspin);
+  // Sidespin from the face's sideways angle: turned left curves the ball left (a slice serve), right curves it right.
+  const side = s.hasOrientation ? THREE.MathUtils.clamp(s.faceYaw * TUNE.serveSideSpin, -150, 150) : 0;
+  const spinOf = (dir) => { const w = spinFor(dir, topspin); w[1] = side; return w; };
   const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
   let elev = solveElevation(from, heading, speed, spinOf, Math.hypot(tx - from[0], tz - from[2]), -25, 30);
   elev += tilt * TUNE.smashFaceDepth;
@@ -705,11 +721,12 @@ function serveSwing(s) {
   const v = velocity(heading, elev, speed);
   ball = newBall(from, v, spinOf(v.map((x) => x / speed)));
   rally.phase = 'outgoing';
-  rally.shot = { type: 'serve', speed, heading, elev, topspin };
+  rally.shot = { type: 'serve', speed, heading, elev, topspin, sidespin: side };
   phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
   $('h-type').textContent = 'serve';
   $('h-ball').textContent = `${(speed * 3.6).toFixed(0)} km/h`;
-  $('h-spin').textContent = topspin > 200 ? `kick ${(topspin * 9.55).toFixed(0)} rpm` : `${(topspin * 9.55).toFixed(0)} rpm`;
+  const sideTxt = Math.abs(side) > 20 ? `, ${side > 0 ? 'curving left' : 'curving right'} ${(Math.abs(side) * 9.55).toFixed(0)} rpm` : '';
+  $('h-spin').textContent = (topspin > 200 ? `kick ${(topspin * 9.55).toFixed(0)} rpm` : `${(topspin * 9.55).toFixed(0)} rpm`) + sideTxt;
 }
 function judgeServe(ev, now) {
   if (ev.includes('net')) { serveDone('NET', 'bad'); return; }
@@ -814,10 +831,12 @@ function update(now, dt) {
 
 let bodyYaw = 0, lastHeading = 0;
 const STRINGS_FROM_HAND = 0.58;   // racket strings centre along the shaft (matches the model above)
-const armLength = () => (view === 'first' ? 0.35 : 0.5);
+// Your serve is always seen from behind (third person); the chosen view returns once the ball is hit.
+const viewNow = () => (playerServes() && ['ready', 'toss'].includes(rally?.phase) ? 'third' : view);
+const armLength = () => (viewNow() === 'first' ? 0.35 : 0.5);
 function shoulderPos(out) {
   const side = handed === 'right' ? 1 : -1;
-  if (view === 'first') return out.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
+  if (viewNow() === 'first') return out.set(player.position.x + side * 0.35, 1.0, player.position.z - 0.65);
   const c = Math.cos(bodyYaw), sn = Math.sin(bodyYaw), sx = side * 0.26;
   return out.set(player.position.x + sx * c, 1.38, player.position.z - sx * sn);
 }
@@ -832,7 +851,7 @@ function render() {
   // racket's turn about the vertical: away on the wind-up, into the swing. While
   // the racket is pointing up or down (smash wind-up) they hold still.
   const side = handed === 'right' ? 1 : -1;
-  const fp = view === 'first';
+  const fp = viewNow() === 'first';
   if (pose.hasOrientation) racket.quaternion.copy(pose.quaternion(rq));
   shaftDir.set(0, 1, 0).applyQuaternion(racket.quaternion);
   const flat = Math.min(1, Math.max(0, (0.8 - Math.abs(shaftDir.y)) / 0.4));
