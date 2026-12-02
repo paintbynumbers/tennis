@@ -20,6 +20,8 @@ const TUNE = {
   bodyTurn: 0.5,          // share of the racket's turn the shoulders follow (wind-up away, then into the swing)
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
+  cpuSpeed: 6,            // m/s the computer opponent runs
+  cpuError: 0.15,         // share of the opponent's shots that miss (net, long or wide)
   serveX: 0.8,             // m from the centre mark where the server stands
   tossPitch: 15,          // degrees above level: raising the phone past this lets the ball go
   tossRate: 100,          // degrees/s: the phone must be rising at least this fast to toss
@@ -235,11 +237,12 @@ const rand = (a, b) => a + Math.random() * (b - a);
 // Fires the ball from the machine and predicts the contact point: for a
 // groundstroke where it crosses the contact plane after the bounce, for a high
 // ball where it comes down through overhead height before bouncing.
-function feedBall(now) {
+// opts (computer opponent): from = contact point, target = [x, z] bounce spot.
+function feedBall(now, opts = {}) {
   const m = TUNE.machine[level];
-  const high = ballMode === 'high' || (ballMode === 'mix' && Math.random() < TUNE.highShare);
-  const from = [rand(-1.5, 1.5), 1.0, -COURT.halfLength - 0.3];
-  machine.position.x = from[0];
+  const high = !opts.from && (ballMode === 'high' || (ballMode === 'mix' && Math.random() < TUNE.highShare));
+  const from = opts.from ? [...opts.from] : [rand(-1.5, 1.5), 1.0, -COURT.halfLength - 0.3];
+  if (!opts.from) machine.position.x = from[0];
   let v, spin;
   if (high) {
     // A lob: steep launch, speed chosen so it comes down through smash height at the target.
@@ -254,7 +257,7 @@ function feedBall(now) {
     spin = [0, 0, 0];
   } else {
     // Aim to bounce between the service line and the baseline, somewhere across the court.
-    const target = [rand(-3.0, 3.0), rand(COURT.serviceLine + 0.5, COURT.halfLength - 2.2)];
+    const target = opts.target || [rand(-3.0, 3.0), rand(COURT.serviceLine + 0.5, COURT.halfLength - 2.2)];
     const dx = target[0] - from[0], dz = target[1] - from[2];
     const heading = Math.atan2(dx, dz) * 180 / Math.PI;   // towards +z
     const spinOf = (dir) => spinFor(dir, m.spin);
@@ -278,7 +281,7 @@ function feedBall(now) {
   }
   rally = {
     phase: 'incoming', kind: high ? 'high' : 'ground', launched: now, crossAt: now + cross.t, crossP: cross.p,
-    actualCross: null, forehand, targetX, targetZ, hit: false,
+    actualCross: null, forehand, targetX, targetZ, hit: false, cpu: !!opts.from,
   };
   session.balls++;
   updateSession();
@@ -427,7 +430,7 @@ function finishRally(result, cls) {
   flash(result, cls);
   rally.phase = 'done';
   rally.wait = 1.4;
-  nextFeed = TUNE.machine[level].every - 1.2;
+  nextFeed = ballMode === 'rally' ? 1.6 : TUNE.machine[level].every - 1.2;
 }
 
 function updateSession() {
@@ -462,6 +465,90 @@ debug.perfectSwing = (type = null, extra = {}) => new Promise((resolve) => {
   };
   wait();
 });
+
+// ---------- Computer opponent (rally mode) ----------
+// Stands on the far baseline, runs to where your ball will come through its
+// contact plane after the bounce and hits it back somewhere into your court.
+// Now and then it misses (net or out). A ball it can't reach is your winner.
+const cpu = new THREE.Group();
+{
+  const mat = new THREE.MeshLambertMaterial({ color: 0x2b2d42 });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.75, 4, 12), mat); body.position.y = 1.05;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshLambertMaterial({ color: 0xc98f6b })); head.position.y = 1.72;
+  const legs = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.6, 4, 10), new THREE.MeshLambertMaterial({ color: 0xffffff })); legs.position.y = 0.42;
+  [body, head, legs].forEach((m) => { m.castShadow = true; cpu.add(m); });
+  // Racket on its right hand (world -x, it faces +z), swung about the vertical.
+  const arm = new THREE.Group(); arm.position.set(-0.26, 1.2, 0); cpu.add(arm);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.45), new THREE.MeshLambertMaterial({ color: 0x222222 }));
+  shaft.rotation.z = Math.PI / 2; shaft.position.x = -0.3; arm.add(shaft);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.012, 8, 24), new THREE.MeshLambertMaterial({ color: 0xff8c42 }));
+  rim.rotation.y = Math.PI / 2; rim.scale.set(1, 1.2, 0.85); rim.position.x = -0.66; arm.add(rim);
+  cpu.userData.arm = arm;
+}
+cpu.position.set(0, 0, -TUNE.playerZ);
+cpu.visible = false;
+scene.add(cpu);
+const cpuTarget = new THREE.Vector3(0, 0, -TUNE.playerZ);
+let cpuSwingT = 1;
+const inCourt = ([x, z], sideSign) => Math.abs(x) <= COURT.singlesHalfWidth + BALL_RADIUS
+  && z * sideSign >= -BALL_RADIUS && z * sideSign <= COURT.halfLength + BALL_RADIUS;
+function showMarker([x, z], good) {
+  marker.position.set(x, 0.01, z);
+  marker.material.color.set(good ? 0xd7f34a : 0xff6a5a);
+  marker.material.opacity = 0.9;
+}
+// Your ball landed in: count it and send the opponent to where it can hit it.
+function cpuChase(now) {
+  session.in++; session.streak++; updateSession();
+  showMarker(ball.firstBounce, true);
+  rally.phase = 'cpu';
+  const sim = newBall(ball.p, ball.v, ball.w);
+  sim.bounces = ball.bounces;
+  for (let i = 0; i < 2400 && !sim.done && sim.bounces < 2; i++) {
+    const z0 = sim.p[2];
+    step(sim, SUB);
+    if (z0 > -TUNE.hitZ && sim.p[2] <= -TUNE.hitZ) { rally.cpuAt = { p: [...sim.p], t: now + sim.t } ; break; }
+  }
+  const p = rally.cpuAt?.p || ball.firstBounce && [ball.firstBounce[0], 0, ball.firstBounce[1]];
+  cpuTarget.set(p[0] + 0.9, 0, -TUNE.playerZ);           // ball passes on its forehand (its right = -x)
+}
+function cpuWatch(now, prevP) {
+  const through = prevP[2] > -TUNE.hitZ && ball.p[2] <= -TUNE.hitZ && ball.bounces >= 1;
+  if (through) {
+    const reached = Math.hypot(cpu.position.x - cpuTarget.x, cpu.position.z - cpuTarget.z) < 0.35 && ball.p[1] < 2.6;
+    if (reached) cpuReturn(now);
+    else finishRally('WINNER', 'good');
+  } else if (ball.done || ball.bounces >= 2 || ball.p[2] < -COURT.halfLength - 6) finishRally('WINNER', 'good');
+}
+function cpuReturn(now) {
+  cpuSwingT = 0;
+  // Aim somewhere deep-ish in your court; now and then a miss (long, wide or into the net).
+  let target = [rand(-3.2, 3.2), rand(COURT.serviceLine + 0.8, COURT.halfLength - 1.5)];
+  if (Math.random() < TUNE.cpuError) {
+    const k = Math.random();
+    target = k < 0.4 ? [target[0], COURT.halfLength + rand(0.5, 2)]
+      : k < 0.75 ? [Math.sign(target[0] || 1) * (COURT.singlesHalfWidth + rand(0.4, 1.2)), target[1]]
+      : [target[0], rand(-1.5, -0.5)];                     // short of the net: hits the tape
+  }
+  feedBall(now, { from: [...ball.p], target });
+  rally.cpu = true;
+}
+function cpuFeed(now) {
+  cpuSwingT = 0;
+  feedBall(now, { from: [cpu.position.x - 0.7, 1.0, cpu.position.z + 0.3] });
+}
+function cpuMove(dt) {
+  cpu.visible = ballMode === 'rally';
+  machine.visible = ballMode !== 'rally' && ballMode !== 'serve';
+  if (!cpu.visible) return;
+  if (!rally || rally.phase !== 'cpu') cpuTarget.set(rally?.phase === 'incoming' ? cpuTarget.x * 0.98 : 0, 0, -TUNE.playerZ);
+  const dx = cpuTarget.x - cpu.position.x, dz = cpuTarget.z - cpu.position.z, d = Math.hypot(dx, dz);
+  if (d > 1e-4) { const k = Math.min(d, TUNE.cpuSpeed * dt) / d; cpu.position.x += dx * k; cpu.position.z += dz * k; }
+  // Swing animation: racket from behind to across in 0.3 s, then back.
+  cpuSwingT = Math.min(1, cpuSwingT + dt / 0.6);
+  const a = cpuSwingT < 0.5 ? -1.2 + 2.6 * (cpuSwingT / 0.5) : 1.4 - 2.6 * ((cpuSwingT - 0.5) / 0.5);
+  cpu.userData.arm.rotation.y = cpuSwingT >= 1 ? -0.3 : a;
+}
 
 // ---------- Serve practice ----------
 // Flick the phone straight up to toss the ball, then swing at it as it comes
@@ -588,7 +675,7 @@ function update(now, dt) {
   if (ballMode === 'serve') serveUpdate(dt);
   else if (!rally || rally.phase === 'done' || rally.kind === 'serve') {
     nextFeed -= dt;
-    if (nextFeed <= 0) { nextFeed = TUNE.machine[level].every; feedBall(now); }
+    if (nextFeed <= 0) { nextFeed = TUNE.machine[level].every; if (ballMode === 'rally') cpuFeed(now); else feedBall(now); }
   }
   if (ball) {
     acc += dt;
@@ -598,12 +685,17 @@ function update(now, dt) {
       const ev = step(ball, SUB);
       if (!rally) continue;
       if (rally.phase === 'toss') { rally.hist.push({ t: now - acc, p: [...ball.p] }); if (rally.hist.length > 400) rally.hist.shift(); }
-      if (rally.phase === 'incoming') {
+      if (rally.phase === 'incoming' && rally.cpu && !rally.hit && (ev.includes('net') || (ev.includes('bounce') && ball.bounces === 1 && !inCourt(ball.firstBounce, 1)))) {
+        finishRally(ev.includes('net') || ball.firstBounce[1] < 0 ? 'CPU NET' : 'CPU OUT', 'good');
+        if (ball.firstBounce) showMarker(ball.firstBounce, false);
+      } else if (rally.phase === 'incoming') {
         if (!rally.actualCross && crossed(ball, prevP, rally.kind === 'high')) rally.actualCross = { t: now, p: [...ball.p] };
         if (!rally.hit && now - (rally.actualCross?.t ?? rally.crossAt) > TUNE.timingWindow + 0.05) finishRally('MISS', 'bad');
         else if (ball.done) finishRally('MISS', 'bad');
       } else if (rally.phase === 'toss') {
         if (ball.p[1] < 0.6 || ball.done) { rally.phase = 'done'; rally.wait = 0.8; flash('TOSS AGAIN', 'meh'); ball.done = true; }
+      } else if (rally.phase === 'cpu') {
+        cpuWatch(now, prevP);
       } else if (rally.phase === 'outgoing' && rally.kind === 'serve') {
         judgeServe(ev);
       } else if (rally.phase === 'outgoing') {
@@ -611,7 +703,8 @@ function update(now, dt) {
         else if (ev.includes('bounce') && ball.bounces === 1) {
           const [x, z] = ball.firstBounce;
           const inside = Math.abs(x) <= COURT.singlesHalfWidth + BALL_RADIUS && z < 0 && z >= -COURT.halfLength - BALL_RADIUS;
-          if (inside) finishRally(z < -COURT.serviceLine ? 'DEEP' : 'IN', 'good');
+          if (inside && ballMode === 'rally') cpuChase(now);
+          else if (inside) finishRally(z < -COURT.serviceLine ? 'DEEP' : 'IN', 'good');
           else finishRally(z >= 0 ? 'NET' : 'OUT', 'bad');   // bouncing on our own side never crossed the net
           marker.position.set(x, 0.01, z);
           marker.material.color.set(inside ? 0xd7f34a : 0xff6a5a);
@@ -631,6 +724,7 @@ function update(now, dt) {
     player.position.z += dz / d * stepLen;
   }
   marker.material.opacity = Math.max(0, marker.material.opacity - dt * 0.4);
+  cpuMove(dt);
 }
 
 let bodyYaw = 0, lastHeading = 0;

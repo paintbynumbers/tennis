@@ -54,6 +54,10 @@ export function tuningSpec(T, S) {
       [T, 'smashFaceDepth', 'Smash depth from face tilt', 0, 0.5, 0.01, 'Degrees of launch angle per degree of face tilt on a smash.'],
       [T, 'smashSpin', 'Smash topspin (rad/s)', -100, 200, 5, 'Spin on a smash.'],
     ]],
+    ['Computer opponent', [
+      [T, 'cpuSpeed', 'Running speed (m/s)', 2, 10, 0.25, 'How fast the opponent runs to your ball.'],
+      [T, 'cpuError', 'Error rate', 0, 0.6, 0.01, 'Share of its shots that go into the net, long or wide.'],
+    ]],
     ['Serve', [
       [T, 'tossPitch', 'Toss release angle (°)', -30, 60, 1, 'Raising the phone past this angle above level lets the ball go.'],
       [T, 'tossRate', 'Toss raise speed (°/s)', 20, 400, 5, 'The phone must be rising at least this fast when it passes the release angle.'],

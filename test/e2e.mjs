@@ -127,6 +127,19 @@ try {
     if (!hit || r.hit || !r.miss) throw new Error('racket position should decide hit or miss');
   }
 
+  // Rally vs computer: your ball lands in, the opponent runs to it and hits it back.
+  await host.selectOption('#balls', 'rally');
+  await host.evaluate(() => { window.__practice.TUNE.cpuError = 0; });
+  {
+    await host.waitForFunction(() => window.__practice.rally?.cpu && window.__practice.rally.phase === 'incoming', null, { timeout: 15000 });
+    await host.evaluate(() => window.__practice.perfectSwing('forehand', { lift: 1 }));
+    await host.waitForFunction(() => window.__practice.rally.phase === 'cpu' || window.__practice.rally.phase === 'done', null, { timeout: 15000 });
+    await host.waitForFunction(() => (window.__practice.rally.phase === 'incoming' && !window.__practice.rally.hit) || window.__practice.rally.phase === 'done', null, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ phase: window.__practice.rally.phase, last: window.__practice.results.at(-1) }));
+    console.log('rally: after your shot ->', JSON.stringify(r));
+    if (r.phase !== 'incoming') throw new Error('the opponent should return a ball hit back to the middle');
+  }
+
   // Serve practice: toss, then a serve at the dropping ball lands in the diagonal box, both sides.
   await host.selectOption('#balls', 'serve');
   for (let i = 0; i < 2; i++) {
