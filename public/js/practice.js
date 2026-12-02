@@ -831,8 +831,9 @@ function update(now, dt) {
 
 let bodyYaw = 0, lastHeading = 0;
 const STRINGS_FROM_HAND = 0.58;   // racket strings centre along the shaft (matches the model above)
-// Your serve is always seen from behind (third person); the chosen view returns once the ball is hit.
-const viewNow = () => (playerServes() && ['ready', 'toss'].includes(rally?.phase) ? 'third' : view);
+// Your serve is always seen from behind (third person); the chosen view returns once the ball has crossed the net.
+const viewNow = () => (playerServes() && (['ready', 'toss'].includes(rally?.phase)
+  || (rally?.phase === 'outgoing' && ball && ball.p[2] > 0 && !ball.hitNet)) ? 'third' : view);
 const armLength = () => (viewNow() === 'first' ? 0.35 : 0.5);
 function shoulderPos(out) {
   const side = handed === 'right' ? 1 : -1;
