@@ -57,6 +57,7 @@ export function tuningSpec(T, S) {
     ['Computer opponent', [
       [T, 'cpuSpeed', 'Running speed (m/s)', 2, 10, 0.25, 'How fast the opponent runs to your ball.'],
       [T, 'cpuError', 'Error rate', 0, 0.6, 0.01, 'Share of its shots that go into the net, long or wide.'],
+      [T, 'cpuFault', 'First-serve fault rate', 0, 0.8, 0.01, 'Share of its first serves that miss the box. Second serves miss about a third as often.'],
     ]],
     ['Serve', [
       [T, 'tossPitch', 'Toss release angle (°)', -30, 60, 1, 'Raising the phone past this angle above level lets the ball go.'],

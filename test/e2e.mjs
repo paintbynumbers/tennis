@@ -127,20 +127,30 @@ try {
     if (!hit || r.hit || !r.miss) throw new Error('racket position should decide hit or miss');
   }
 
-  // Rally vs computer: your ball lands in, the opponent runs to it and hits it back.
+  // Match vs computer: you serve first; a good serve is returned. Then the computer serves and you return it.
   await host.selectOption('#balls', 'rally');
-  await host.evaluate(() => { window.__practice.TUNE.cpuError = 0; });
+  await host.evaluate(() => { window.__practice.TUNE.cpuError = 0; window.__practice.TUNE.cpuFault = 0; });
   {
-    await host.waitForFunction(() => window.__practice.rally?.cpu && window.__practice.rally.phase === 'incoming', null, { timeout: 15000 });
-    await host.evaluate(() => window.__practice.perfectSwing('forehand', { lift: 1 }));
-    await host.waitForFunction(() => window.__practice.rally.phase === 'cpu' || window.__practice.rally.phase === 'done', null, { timeout: 15000 });
-    await host.waitForFunction(() => (window.__practice.rally.phase === 'incoming' && !window.__practice.rally.hit) || window.__practice.rally.phase === 'done', null, { timeout: 15000 });
-    const r = await host.evaluate(() => ({ phase: window.__practice.rally.phase, last: window.__practice.results.at(-1) }));
-    console.log('rally: after your shot ->', JSON.stringify(r));
-    if (r.phase !== 'incoming') throw new Error('the opponent should return a ball hit back to the middle');
+    await host.waitForFunction(() => window.__practice.rally?.kind === 'serve' && window.__practice.rally.phase === 'ready', null, { timeout: 15000 });
+    await host.waitForTimeout(800);   // walk to the serving spot
+    await host.evaluate(() => window.__practice.toss(1.1));
+    await host.evaluate(() => window.__practice.perfectServe(2.35));
+    await host.waitForFunction(() => window.__practice.rally.cpu || window.__practice.rally.phase === 'done', null, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ phase: window.__practice.rally.phase, cpu: !!window.__practice.rally.cpu, last: window.__practice.results.at(-1) }));
+    console.log('match: your serve ->', JSON.stringify(r));
+    if (!r.cpu || r.phase !== 'incoming') throw new Error('the computer should return a good serve');
     const score = await host.evaluate(() => ({ text: document.getElementById('score-call').textContent, shown: !document.getElementById('score').hidden }));
     console.log('scoreboard:', JSON.stringify(score));
     if (!score.shown) throw new Error('the scoreboard should show in rally mode');
+  }
+  {
+    await host.evaluate(() => { window.__practice.match().server = 1; });
+    await host.waitForFunction(() => window.__practice.rally?.cpuServe && window.__practice.rally.phase === 'incoming', null, { timeout: 30000 });
+    await host.evaluate(() => window.__practice.perfectSwing('forehand', { lift: 1 }));
+    await host.waitForFunction(() => window.__practice.rally.phase !== 'incoming' || !window.__practice.rally.cpuServe, null, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ phase: window.__practice.rally.phase, last: window.__practice.results.at(-1), score: document.getElementById('score-call').textContent }));
+    console.log('match: computer serve returned ->', JSON.stringify(r));
+    if (!['outgoing', 'cpu'].includes(r.phase)) throw new Error('you should be able to return the computer serve');
   }
 
   // Serve practice: toss, then a serve at the dropping ball lands in the diagonal box, both sides.
