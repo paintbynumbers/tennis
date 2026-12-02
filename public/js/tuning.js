@@ -54,6 +54,15 @@ export function tuningSpec(T, S) {
       [T, 'smashFaceDepth', 'Smash depth from face tilt', 0, 0.5, 0.01, 'Degrees of launch angle per degree of face tilt on a smash.'],
       [T, 'smashSpin', 'Smash topspin (rad/s)', -100, 200, 5, 'Spin on a smash.'],
     ]],
+    ['Serve', [
+      [T, 'tossFrom', 'Toss flick strength (m/s²)', 4, 25, 0.5, 'An upward phone flick stronger than this tosses the ball.'],
+      [T, 'tossHeight', 'Toss height per flick', 0, 0.4, 0.01, 'Metres of extra toss height per m/s² of flick beyond the threshold.'],
+      [T, 'tossFront', 'Toss in front (m)', 0, 1, 0.05, 'How far in front of the body the ball is tossed.'],
+      [T, 'serveBase', 'Serve speed, slowest swing (m/s)', 15, 50, 0.5, 'Serve speed for a swing just over the threshold.'],
+      [T, 'servePerRad', 'Serve speed per racket speed', 0, 3, 0.05, 'Extra m/s per rad/s of racket speed.'],
+      [T, 'serveDepth', 'Serve lands short of the service line (m)', 0, 4, 0.1, 'Where a neutral serve bounces.'],
+      [T, 'serveSpin', 'Serve topspin (rad/s)', -50, 300, 5, 'Spin of a flat serve; brushing up (low to high) adds kick.'],
+    ]],
     ['Swing detection', [
       [S, 'startSpeed', 'Swing starts at (rad/s)', 2, 12, 0.25, 'Racket turning faster than this starts a swing (5 ≈ 290°/s).'],
       [S, 'minPeak', 'Smallest swing (rad/s)', 3, 20, 0.25, 'Swings whose top speed stays below this are ignored (7 ≈ 400°/s).'],

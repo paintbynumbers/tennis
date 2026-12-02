@@ -127,6 +127,20 @@ try {
     if (!hit || r.hit || !r.miss) throw new Error('racket position should decide hit or miss');
   }
 
+  // Serve practice: toss, then a serve at the dropping ball lands in the diagonal box, both sides.
+  await host.selectOption('#balls', 'serve');
+  for (let i = 0; i < 2; i++) {
+    await host.waitForFunction(() => window.__practice.rally?.kind === 'serve' && window.__practice.rally.phase === 'ready', null, { timeout: 15000 });
+    await host.waitForTimeout(600);   // walk to the serving spot
+    const n = await host.evaluate(() => window.__practice.results.length);
+    await host.evaluate(() => window.__practice.toss(1.1));
+    await host.evaluate(() => window.__practice.perfectServe(2.35));
+    await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot, bounce: window.__practice.bounces.at(-1) }));
+    console.log('serve ->', r.result, JSON.stringify(r.shot), 'bounce', JSON.stringify(r.bounce));
+    if (r.result !== 'IN') throw new Error('a well-hit serve should land in the service box');
+  }
+
   // High balls: a perfectly timed smash lands in.
   await host.selectOption('#balls', 'high');
   await host.waitForFunction(() => !window.__practice.rally || window.__practice.rally.phase !== 'incoming' || window.__practice.rally.kind === 'high', null, { timeout: 15000 });

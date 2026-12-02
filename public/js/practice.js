@@ -20,6 +20,15 @@ const TUNE = {
   bodyTurn: 0.5,          // share of the racket's turn the shoulders follow (wind-up away, then into the swing)
   playerSpeed: 7,         // m/s auto movement
   timingWindow: 0.20,     // s either side of the ideal contact moment
+  serveX: 0.8,             // m from the centre mark where the server stands
+  tossRelease: 1.7,       // m: ball leaves the hand at this height
+  tossFrom: 9,            // m/s² of upward phone flick that counts as a toss
+  tossHeight: 0.09,       // m of toss rise per m/s² of flick (rise = 0.4 m + this × (flick - tossFrom))
+  tossFront: 0.35,        // m in front of the body the ball is tossed
+  serveBase: 30,          // m/s serve speed for a swing just over the threshold
+  servePerRad: 1.3,       // extra m/s per rad/s of racket speed
+  serveDepth: 1.3,        // m short of the service line a neutral serve lands
+  serveSpin: 40,          // rad/s topspin of a neutral serve; a low-to-high brush adds more (kick)
   reach: 0.6,             // m: how far the racket strings may be from the ball at contact and still hit it
   timingAim: 110,         // degrees of aim change per second of early/late
   faceAim: 0.3,           // share of racket face direction added to aim
@@ -174,7 +183,7 @@ function setStatus(text, state) {
 }
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
-  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); },
+  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); watchToss(s); },
   onControl: (msg) => { if (msg.type === 'calibrate') calibrate(); },
 });
 
@@ -210,6 +219,7 @@ function togglePause() { paused = !paused; $('pause').firstChild.textContent = p
 addEventListener('keydown', (e) => {
   if (['SELECT', 'INPUT'].includes(e.target.tagName)) return;
   if (e.key === 'c' || e.key === 'C') calibrate();
+  if (e.key === 't' || e.key === 'T') toss(1.1);
   if (e.key === 'v' || e.key === 'V') setView(view === 'first' ? 'third' : 'first');
   if (e.key === ' ') { e.preventDefault(); togglePause(); }
 });
@@ -288,6 +298,7 @@ function predictCross(from, v, spin, high) {
 function onSwing(s) {
   debug.swings.push(s);
   showSwing(s);
+  if (rally?.kind === 'serve') { serveSwing(s); return; }
   if (!rally || rally.phase !== 'incoming' || rally.hit) return;
   const crossAt = rally.actualCross?.t ?? rally.crossAt;
   const dt = s.t - crossAt;              // + late, - early
@@ -297,9 +308,15 @@ function onSwing(s) {
   }
   // The racket has to be where the ball is: strings centre (as drawn) within
   // TUNE.reach of the ball at contact. A smash swung at a low backhand misses.
+  if (racketMisses(s, (rally.actualCross || { p: ball.p }).p)) return;
+  hitBall(s, dt);
+}
+
+// True (and says why on the panel) when the racket strings, as drawn, are more
+// than TUNE.reach from the ball at contact.
+function racketMisses(s, bp) {
   if (s.shaft && s.hasOrientation) {
     const head = racketHead(new THREE.Vector3().fromArray(s.shaft), new THREE.Vector3());
-    const bp = (rally.actualCross || { p: ball.p }).p;
     const off = new THREE.Vector3(bp[0], bp[1], bp[2]).sub(head);   // from racket to ball
     if (off.length() > TUNE.reach) {
       const side = handed === 'right' ? 1 : -1;
@@ -309,10 +326,10 @@ function onSwing(s) {
       if (Math.abs(off.z) > 0.25) parts.push(`${Math.abs(off.z).toFixed(1)} m ${off.z > 0 ? 'in front of' : 'behind'} the ball`);
       $('h-timing').textContent = `racket missed${parts.length ? ': ' + parts.join(', ') : ''}`;
       debug.lastMiss = { off: off.toArray(), dist: off.length() };
-      return;
+      return true;
     }
   }
-  hitBall(s, dt);
+  return false;
 }
 
 function hitBall(s, dt) {
@@ -403,6 +420,7 @@ function finishRally(result, cls) {
   updateSession();
   flash(result, cls);
   rally.phase = 'done';
+  rally.wait = 1.4;
   nextFeed = TUNE.machine[level].every - 1.2;
 }
 
@@ -439,6 +457,104 @@ debug.perfectSwing = (type = null, extra = {}) => new Promise((resolve) => {
   wait();
 });
 
+// ---------- Serve practice ----------
+// Flick the phone straight up to toss the ball, then swing at it as it comes
+// down. Serves alternate between the deuce (right) and ad (left) sides and must
+// land in the diagonal service box.
+let serveSide = 1;                       // +1 deuce (right half), -1 ad
+const tossAcc = new THREE.Vector3();
+let flick = null;                        // peak upward acceleration of a flick in progress
+function serveUpdate(dt) {
+  if (rally?.kind !== 'serve') rally = { kind: 'serve', phase: 'ready' };
+  if (rally.phase === 'done') { rally.wait -= dt; if (rally.wait <= 0) rally = { kind: 'serve', phase: 'ready' }; }
+}
+function serveReady() {
+  return ballMode === 'serve' && rally?.phase === 'ready'
+    && Math.hypot(player.position.x - serveSide * TUNE.serveX, player.position.z - COURT.halfLength - 0.3) < 0.05;
+}
+// Phone motion: an upward flick with little turning tosses the ball.
+function watchToss(s) {
+  if (!serveReady() || !pose.hasOrientation || !s.acc || detector.state === 'active') { flick = null; return; }
+  pose.toWorld(s.acc, tossAcc);
+  if (tossAcc.y > TUNE.tossFrom) flick = Math.max(flick || 0, tossAcc.y);
+  else if (flick != null && tossAcc.y < TUNE.tossFrom * 0.5) { toss(0.4 + (flick - TUNE.tossFrom) * TUNE.tossHeight); flick = null; }
+}
+function toss(rise) {
+  if (!serveReady()) return;
+  rise = THREE.MathUtils.clamp(rise, 0.3, 3);
+  const sh = shoulderPos(new THREE.Vector3());
+  const side = handed === 'right' ? 1 : -1;
+  const from = [sh.x + side * 0.1, TUNE.tossRelease, player.position.z - TUNE.tossFront];
+  ball = newBall(from, [0, Math.sqrt(2 * 9.81 * rise), 0]);
+  rally = { kind: 'serve', phase: 'toss', hit: false, hist: [], tossAt: performance.now() / 1000 };
+  $('h-timing').textContent = `toss ${(TUNE.tossRelease + rise).toFixed(1)} m high`;
+}
+// Ball position at time t during the toss (recorded every frame).
+function tossBallAt(t) {
+  const h = rally.hist;
+  if (!h.length) return ball.p;
+  let best = h[h.length - 1];
+  for (const e of h) if (Math.abs(e.t - t) < Math.abs(best.t - t)) best = e;
+  return best.p;
+}
+function serveSwing(s) {
+  if (rally.phase !== 'toss' || rally.hit || s.t - rally.tossAt < 0.3) return;   // the toss flick itself is not a serve
+  const bp = tossBallAt(s.t);
+  if (racketMisses(s, bp)) return;
+  rally.hit = true;
+  session.balls++; session.hits++;
+  updateSession();
+  const from = [...bp];
+  const speed = THREE.MathUtils.clamp(TUNE.serveBase + (s.speed - 7) * TUNE.servePerRad, 15, 65);
+  // Aim at the diagonal service box, a little short of the service line.
+  const tx = -serveSide * COURT.singlesHalfWidth * 0.45, tz = -(COURT.serviceLine - TUNE.serveDepth);
+  let heading = Math.atan2(-(tx - from[0]), from[2] - tz) * 180 / Math.PI;
+  const tilt = s.hasOrientation ? s.faceTilt : 0;
+  if (s.hasOrientation) heading += s.faceYaw * TUNE.faceAim;
+  const path = (s.lift || 0) * 10;
+  const topspin = THREE.MathUtils.clamp(TUNE.serveSpin + Math.max(0, path) * TUNE.pathSpin * 0.5, -100, 450);
+  const spinOf = (dir) => spinFor(dir, topspin);
+  const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
+  let elev = solveElevation(from, heading, speed, spinOf, Math.hypot(tx - from[0], tz - from[2]), -25, 30);
+  elev += tilt * TUNE.smashFaceDepth;
+  if (netFrom(elev)) for (let lift = 0.25; lift <= TUNE.netAssist; lift += 0.25) if (!netFrom(elev + lift)) { elev += lift; break; }
+  const v = velocity(heading, elev, speed);
+  ball = newBall(from, v, spinOf(v.map((x) => x / speed)));
+  rally.phase = 'outgoing';
+  rally.shot = { type: 'serve', speed, heading, elev, topspin };
+  phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
+  $('h-type').textContent = 'serve';
+  $('h-ball').textContent = `${(speed * 3.6).toFixed(0)} km/h`;
+  $('h-spin').textContent = topspin > 200 ? `kick ${(topspin * 9.55).toFixed(0)} rpm` : `${(topspin * 9.55).toFixed(0)} rpm`;
+}
+function judgeServe(ev) {
+  if (ev.includes('net')) { serveDone('NET', 'bad'); return; }
+  if (!ev.includes('bounce') || ball.bounces !== 1) return;
+  const [x, z] = ball.firstBounce;
+  const r = BALL_RADIUS;
+  const inBox = z <= r && z >= -COURT.serviceLine - r && x * -serveSide >= -r && Math.abs(x) <= COURT.singlesHalfWidth + r;
+  serveDone(inBox ? 'IN' : z > 0 ? 'NET' : 'FAULT', inBox ? 'good' : 'bad');
+  marker.position.set(x, 0.01, z);
+  marker.material.color.set(inBox ? 0xd7f34a : 0xff6a5a);
+  marker.material.opacity = 0.9;
+}
+function serveDone(result, cls) {
+  finishRally(result, cls);
+  serveSide = -serveSide;
+}
+debug.toss = (rise = 1.1) => toss(rise);
+// Test hook: wait for a tossed ball to come down to `height`, then serve at it with the racket aimed at it.
+debug.perfectServe = (height = 2.35, extra = {}) => new Promise((resolve) => {
+  const wait = () => {
+    if (rally?.phase !== 'toss' || ball.v[1] > 0 || ball.p[1] > height) { setTimeout(wait, 5); return; }
+    const t = rally.hist.at(-1).t;
+    const shaft = new THREE.Vector3(...ball.p).sub(shoulderPos(new THREE.Vector3())).normalize().toArray();
+    const s = { t, detectedAt: t, speed: 16, speedDeg: 917, type: 'smash', faceTilt: 0, faceYaw: 0, lift: 0, hasOrientation: true, shaft, ...extra };
+    onSwing(s); resolve(s);
+  };
+  wait();
+});
+
 // ---------- Loop ----------
 const SUB = 1 / 240;
 let last = performance.now() / 1000;
@@ -448,7 +564,8 @@ const shaftDir = new THREE.Vector3(), hand = new THREE.Vector3();
 let lookY = 0.6;
 
 function update(now, dt) {
-  if (!rally || rally.phase === 'done') {
+  if (ballMode === 'serve') serveUpdate(dt);
+  else if (!rally || rally.phase === 'done' || rally.kind === 'serve') {
     nextFeed -= dt;
     if (nextFeed <= 0) { nextFeed = TUNE.machine[level].every; feedBall(now); }
   }
@@ -459,10 +576,15 @@ function update(now, dt) {
       const prevP = [...ball.p];
       const ev = step(ball, SUB);
       if (!rally) continue;
+      if (rally.phase === 'toss') { rally.hist.push({ t: now - acc, p: [...ball.p] }); if (rally.hist.length > 400) rally.hist.shift(); }
       if (rally.phase === 'incoming') {
         if (!rally.actualCross && crossed(ball, prevP, rally.kind === 'high')) rally.actualCross = { t: now, p: [...ball.p] };
         if (!rally.hit && now - (rally.actualCross?.t ?? rally.crossAt) > TUNE.timingWindow + 0.05) finishRally('MISS', 'bad');
         else if (ball.done) finishRally('MISS', 'bad');
+      } else if (rally.phase === 'toss') {
+        if (ball.p[1] < 0.6 || ball.done) { rally.phase = 'done'; rally.wait = 0.8; flash('TOSS AGAIN', 'meh'); ball.done = true; }
+      } else if (rally.phase === 'outgoing' && rally.kind === 'serve') {
+        judgeServe(ev);
       } else if (rally.phase === 'outgoing') {
         if (ev.includes('net')) finishRally('NET', 'bad');
         else if (ev.includes('bounce') && ball.bounces === 1) {
@@ -479,7 +601,8 @@ function update(now, dt) {
   }
   // Player moves to the incoming ball, then back to the middle.
   const incoming = rally && rally.phase === 'incoming';
-  const tx = incoming ? rally.targetX : 0, tz = incoming ? rally.targetZ : TUNE.playerZ;
+  let tx = incoming ? rally.targetX : 0, tz = incoming ? rally.targetZ : TUNE.playerZ;
+  if (ballMode === 'serve') { tx = serveSide * TUNE.serveX; tz = COURT.halfLength + 0.3; }
   const dx = tx - player.position.x, dz = tz - player.position.z, d = Math.hypot(dx, dz);
   if (d > 1e-4) {
     const stepLen = Math.min(d, TUNE.playerSpeed * dt);
