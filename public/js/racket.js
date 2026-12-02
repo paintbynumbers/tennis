@@ -177,6 +177,8 @@ export class SwingDetector {
     const swing = {
       t: s.tPeak, detectedAt: t, speed: s.peak, speedDeg: s.peak / D2R, type,
       // lift = upward swing path in tens of degrees (2.5 = a 25° low-to-high path).
+      // Sideways direction of the racket head at contact: + moving right, - moving left.
+      pathSideDeg: s.hv.lengthSq() > 1e-12 ? Math.asin(Math.max(-1, Math.min(1, s.hv.x / s.hv.length()))) / D2R : 0,
       faceTilt, faceYaw, pathDeg, lift: pathDeg / 10, shaft: shaft.toArray(), shaftUp: shaft.y, turnDeg: s.turn / D2R,
       hasOrientation: this.pose.hasOrientation,
     };

@@ -67,7 +67,9 @@ export function tuningSpec(T, S) {
       [T, 'serveBase', 'Serve speed, slowest swing (m/s)', 15, 50, 0.5, 'Serve speed for a swing just over the threshold.'],
       [T, 'servePerRad', 'Serve speed per racket speed', 0, 3, 0.05, 'Extra m/s per rad/s of racket speed.'],
       [T, 'serveDepth', 'Serve lands short of the service line (m)', 0, 4, 0.1, 'Where a neutral serve bounces.'],
-      [T, 'serveSideSpin', 'Serve sidespin per degree of face turn', 0, 15, 0.25, 'rad/s of sidespin per degree the face points left or right. Turned left curves the serve left.'],
+      [T, 'serveAimRange', 'Face turn to aim at a corner (°)', 4, 30, 1, 'Turning the face this far left or right aims the serve at that corner of the box.'],
+      [T, 'serveScatter', 'Hard serve spread (m)', 0, 2, 0.05, 'How much a fast serve scatters around its spot. Kick serves spread less.'],
+      [T, 'serveSideSpin', 'Slice from swinging across', 0, 15, 0.25, 'rad/s of sidespin per degree the racket moves sideways through the ball. Across to the left curves the serve left.'],
       [T, 'serveSpin', 'Serve topspin (rad/s)', -50, 300, 5, 'Spin of a flat serve; brushing up (low to high) adds kick.'],
     ]],
     ['Swing detection', [

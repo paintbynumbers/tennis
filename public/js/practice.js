@@ -33,7 +33,10 @@ const TUNE = {
   serveBase: 30,          // m/s serve speed for a swing just over the threshold
   servePerRad: 1.3,       // extra m/s per rad/s of racket speed
   serveDepth: 1.3,        // m short of the service line a neutral serve lands
-  serveSideSpin: 4,       // rad/s of sidespin per degree the face is turned sideways on a serve
+  serveSideSpin: 5,       // rad/s of sidespin per degree the swing goes across the ball on a serve
+  serveAimRange: 12,      // degrees of face turn that aim the serve from the box centre to a corner
+  serveScatter: 0.9,      // m of random spread for a serve 30 m/s faster than 30 m/s (kick serves spread less)
+  serveFaceDepth: 0.06,   // m longer per degree of open face on a serve
   serveSpin: 40,          // rad/s topspin of a neutral serve; a low-to-high brush adds more (kick)
   reach: 0.6,             // m: how far the racket strings may be from the ball at contact and still hit it
   timingAim: 110,         // degrees of aim change per second of early/late
@@ -280,7 +283,9 @@ function feedBall(now, opts = {}) {
     targetX = cross.p[0] - hs * 0.25;            // ball just in front of the racket shoulder
     targetZ = cross.p[2] + 0.35;
   } else {
-    forehand = hs > 0 ? cross.p[0] >= -0.3 : cross.p[0] <= 0.3;
+    // Forehand or backhand: whichever is the shorter way from where you stand (a little preference for the forehand).
+    const fhX = cross.p[0] - TUNE.sideFore * hs, bhX = cross.p[0] + TUNE.sideBack * hs;
+    forehand = Math.abs(fhX - player.position.x) <= Math.abs(bhX - player.position.x) + 0.3;
     targetX = cross.p[0] - (forehand ? TUNE.sideFore : -TUNE.sideBack) * hs;
     targetZ = TUNE.playerZ;
   }
@@ -585,14 +590,19 @@ function cpuServeUpdate(now, dt) {
   if (!ball && rally.t > 0.6) { ball = newBall([cpu.position.x - 0.15, 1.8, cpu.position.z + 0.35], [0, 5.6, 0]); rally.tossT = rally.t; }
   if (ball && ball.v[1] < 0 && ball.p[1] < 2.85) {         // coming down to its reach: hit it
     cpu.userData.serveT = 0;
-    const tx = serveSide * rand(0.7, COURT.singlesHalfWidth - 0.4), tz = rand(COURT.serviceLine - 2.2, COURT.serviceLine - 0.4);
+    // First serves go for the T (fast), the body or wide; second serves are slower with more spin, to safer spots.
+    const k = Math.random();
+    const spot = secondServe ? (k < 0.5 ? 1.6 : k < 0.8 ? 2.6 : 1.0) : (k < 0.4 ? 0.35 : k < 0.65 ? 2.0 : COURT.singlesHalfWidth - 0.35);
+    const tx = serveSide * (spot + rand(-0.25, 0.25));
+    const tz = secondServe ? rand(COURT.serviceLine - 2.6, COURT.serviceLine - 1.2) : rand(COURT.serviceLine - 1.6, COURT.serviceLine - 0.35);
+    const paceSpot = !secondServe && spot < 1 ? 1.08 : spot > 3 ? 0.95 : 1;
     let target = [tx, tz];
     if (Math.random() < (secondServe ? TUNE.cpuFault * 0.35 : TUNE.cpuFault)) {
       const k = Math.random();
       target = k < 0.45 ? [tx, COURT.serviceLine + rand(0.3, 1.5)] : k < 0.75 ? [serveSide * (COURT.singlesHalfWidth + rand(0.3, 1)), tz] : [tx, rand(-1.5, -0.5)];
     }
-    const pace = TUNE.cpuServe[level] * (secondServe ? 0.8 : 1);
-    feedBall(now, { from: [...ball.p], target, spin: secondServe ? 160 : 50, speed: pace });
+    const pace = TUNE.cpuServe[level] * (secondServe ? 0.72 : paceSpot);
+    feedBall(now, { from: [...ball.p], target, spin: secondServe ? 220 : 50, speed: pace });
     rally.cpu = true;
     rally.cpuServe = true;
   }
@@ -703,30 +713,44 @@ function serveSwing(s) {
   session.balls++; session.hits++;
   updateSession();
   const from = [...bp];
-  const speed = THREE.MathUtils.clamp(TUNE.serveBase + (s.speed - 7) * TUNE.servePerRad, 15, 65);
-  // Aim at the diagonal service box, a little short of the service line.
-  const tx = -serveSide * COURT.singlesHalfWidth * 0.45, tz = -(COURT.serviceLine - TUNE.serveDepth);
-  let heading = Math.atan2(-(tx - from[0]), from[2] - tz) * 180 / Math.PI;
+  // Serve types (all from the one swing):
+  //   aim:   the racket face turned left/right picks a spot across the box (T ... wide corner)
+  //   pace:  racket speed; the faster, the more the serve scatters around the spot
+  //   kick:  a low-to-high swing adds topspin: slower, higher over the net, scatters less
+  //   slice: swinging across the ball sideways adds sidespin; the serve curves but still aims at the spot
   const tilt = s.hasOrientation ? s.faceTilt : 0;
-  if (s.hasOrientation) heading += s.faceYaw * TUNE.faceAim;
   const path = (s.lift || 0) * 10;
   const topspin = THREE.MathUtils.clamp(TUNE.serveSpin + Math.max(0, path) * TUNE.pathSpin * 0.5, -100, 450);
-  // Sidespin from the face's sideways angle: turned left curves the ball left (a slice serve), right curves it right.
-  const side = s.hasOrientation ? THREE.MathUtils.clamp(s.faceYaw * TUNE.serveSideSpin, -150, 150) : 0;
+  const kickShare = THREE.MathUtils.clamp((topspin - TUNE.serveSpin) / 400, 0, 0.6);
+  const speed = THREE.MathUtils.clamp(TUNE.serveBase + (s.speed - 7) * TUNE.servePerRad, 15, 65) * (1 - kickShare * 0.6);
+  const side = s.hasOrientation ? THREE.MathUtils.clamp(-(s.pathSideDeg || 0) * TUNE.serveSideSpin, -200, 200) : 0;
+  const boxX = -serveSide;                               // the diagonal box is on this side of the centre line
+  const aim = s.hasOrientation ? THREE.MathUtils.clamp(s.faceYaw / TUNE.serveAimRange, -1, 1) : 0;   // + = left
+  let tx = boxX * COURT.singlesHalfWidth / 2 - aim * (COURT.singlesHalfWidth / 2 - 0.35);
+  let tz = -(COURT.serviceLine - TUNE.serveDepth) - tilt * TUNE.serveFaceDepth;   // open face = longer
+  const scatter = TUNE.serveScatter * Math.max(0, speed - 30) / 30 * (1 - kickShare);
+  tx += rand(-1, 1) * scatter; tz += rand(-1, 1) * scatter;
   const spinOf = (dir) => { const w = spinFor(dir, topspin); w[1] = side; return w; };
+  // Aim so the bounce lands on the spot, curve included.
+  let heading = Math.atan2(-(tx - from[0]), from[2] - tz) * 180 / Math.PI, elev = 0;
+  for (let k = 0; k < 4; k++) {
+    elev = solveElevation(from, heading, speed, spinOf, Math.hypot(tx - from[0], tz - from[2]), -25, 30);
+    const r = predictBounce(from, velocity(heading, elev, speed), spinOf(velocity(heading, elev, 1)));
+    if (!r || r.net) break;
+    heading += Math.atan2(r.p[0] - tx, from[2] - tz) * 180 / Math.PI;   // landed right of the spot -> aim more left
+  }
   const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
-  let elev = solveElevation(from, heading, speed, spinOf, Math.hypot(tx - from[0], tz - from[2]), -25, 30);
-  elev += tilt * TUNE.smashFaceDepth;
   if (netFrom(elev)) for (let lift = 0.25; lift <= TUNE.netAssist; lift += 0.25) if (!netFrom(elev + lift)) { elev += lift; break; }
   const v = velocity(heading, elev, speed);
   ball = newBall(from, v, spinOf(v.map((x) => x / speed)));
   rally.phase = 'outgoing';
-  rally.shot = { type: 'serve', speed, heading, elev, topspin, sidespin: side };
+  rally.shot = { type: 'serve', speed, heading, elev, topspin, sidespin: side, aimAt: [+tx.toFixed(2), +tz.toFixed(2)] };
   phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
   $('h-type').textContent = 'serve';
   $('h-ball').textContent = `${(speed * 3.6).toFixed(0)} km/h`;
   const sideTxt = Math.abs(side) > 20 ? `, ${side > 0 ? 'curving left' : 'curving right'} ${(Math.abs(side) * 9.55).toFixed(0)} rpm` : '';
   $('h-spin').textContent = (topspin > 200 ? `kick ${(topspin * 9.55).toFixed(0)} rpm` : `${(topspin * 9.55).toFixed(0)} rpm`) + sideTxt;
+  $('h-type').textContent = topspin > 200 ? 'kick serve' : Math.abs(side) > 40 ? 'slice serve' : 'flat serve';
 }
 function judgeServe(ev, now) {
   if (ev.includes('net')) { serveDone('NET', 'bad'); return; }
@@ -833,6 +857,7 @@ let bodyYaw = 0, lastHeading = 0;
 const STRINGS_FROM_HAND = 0.58;   // racket strings centre along the shaft (matches the model above)
 // Your serve is always seen from behind (third person); the chosen view returns once the ball has crossed the net.
 const viewNow = () => (playerServes() && (['ready', 'toss'].includes(rally?.phase)
+  || (rally?.phase === 'done' && !rally.hit)
   || (rally?.phase === 'outgoing' && ball && ball.p[2] > 0 && !ball.hitNet)) ? 'third' : view);
 const armLength = () => (viewNow() === 'first' ? 0.35 : 0.5);
 function shoulderPos(out) {

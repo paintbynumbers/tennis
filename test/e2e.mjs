@@ -155,12 +155,13 @@ try {
 
   // Serve practice: toss, then a serve at the dropping ball lands in the diagonal box, both sides.
   await host.selectOption('#balls', 'serve');
-  for (let i = 0; i < 2; i++) {
+  const serveExtras = [{}, {}, { faceYaw: 12, pathSideDeg: -25, speed: 12 }];   // last: slice into the corner
+  for (let i = 0; i < 3; i++) {
     await host.waitForFunction(() => window.__practice.rally?.kind === 'serve' && window.__practice.rally.phase === 'ready', null, { timeout: 15000 });
     await host.waitForTimeout(600);   // walk to the serving spot
     const n = await host.evaluate(() => window.__practice.results.length);
     await host.evaluate(() => window.__practice.toss(1.1));
-    await host.evaluate(() => window.__practice.perfectServe(2.35));
+    await host.evaluate((x) => window.__practice.perfectServe(2.35, x), serveExtras[i]);
     await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot, bounce: window.__practice.bounces.at(-1) }));
     console.log('serve ->', r.result, JSON.stringify(r.shot), 'bounce', JSON.stringify(r.bounce));
