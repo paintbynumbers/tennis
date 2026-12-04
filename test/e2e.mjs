@@ -65,8 +65,15 @@ try {
   {
     const card = await host.evaluate(() => ({ rows: window.__practice.info.last, text: document.getElementById('info').innerText }));
     console.log('info card:', JSON.stringify(card.rows));
-    if (JSON.stringify(card.rows) !== JSON.stringify([['Stroke', 'Forehand'], ['Direction', 'up'], ['Face', 'neutral'], ['Speed', 'normal']]) || /\d/.test(card.text)) throw new Error('shot info card should show stroke, direction, face and speed without numbers');
+    if (JSON.stringify(card.rows) !== JSON.stringify([['Stroke', 'Forehand'], ['Timing', 'perfect'], ['Direction', 'up'], ['Face', 'neutral'], ['Speed', 'normal']]) || /\d/.test(card.text)) throw new Error('shot info card should show stroke, direction, face and speed without numbers');
     await host.screenshot({ path: 'test/info-hit.png' });
+    const timing = await host.evaluate(async () => {
+      const { swingCard } = await import('./js/shotinfo.js');
+      const s = { type: 'forehand', speed: 16, faceTilt: 0, lift: 0, hasOrientation: true };
+      return [-0.12, 0.01, 0.12].map((dt) => swingCard(s, 'forehand', dt)[1][1]).concat([swingCard(s, 'flat serve').some(([k]) => k === 'Timing')]);
+    });
+    console.log('info timing:', JSON.stringify(timing));
+    if (JSON.stringify(timing) !== '["early","perfect","late",false]') throw new Error('info card timing should read early / perfect / late (none on a serve)');
   }
 
   // Tuning panel: a slider changes the setting, survives a reload, and Reset restores it.
