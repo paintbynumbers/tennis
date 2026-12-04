@@ -4,7 +4,7 @@ import { connectPhone } from './host.js';
 import { RacketPose, SwingDetector } from './racket.js';
 import { tuningSpec, setupTuning } from './tuning.js';
 import { newMatch, addPoint, pointCall, server, serveSide as matchServeSide } from './score.js';
-import { createShotInfo, hitCard, missCard, noSwingCard, serveCard, hitOutcomeHint, serveOutcomeHint } from './shotinfo.js';
+import { createShotInfo, swingCard } from './shotinfo.js';
 import { COURT, BALL_RADIUS, newBall, step, solveElevation, velocity, spinFor, predictBounce } from './physics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -332,19 +332,18 @@ function onSwing(s) {
   const dt = s.t - crossAt;              // + late, - early
   if (Math.abs(dt) > TUNE.timingWindow) {
     $('h-timing').textContent = dt < 0 ? `${(-dt * 1000).toFixed(0)} ms early, missed` : `${(dt * 1000).toFixed(0)} ms late, missed`;
-    rally.swungAt = true;
-    info.show(missCard({ why: dt < 0 ? 'early' : 'late', dt, window: TUNE.timingWindow, type: s.type, speedDeg: s.speedDeg }));
+    info.show(swingCard(s));
     return;
   }
   // The racket has to be where the ball is: strings centre (as drawn) within
   // TUNE.reach of the ball at contact. A smash swung at a low backhand misses.
-  if (racketMisses(s, (rally.actualCross || { p: ball.p }).p, dt)) return;
+  if (racketMisses(s, (rally.actualCross || { p: ball.p }).p)) return;
   hitBall(s, dt);
 }
 
 // True (and says why on the panel) when the racket strings, as drawn, are more
 // than TUNE.reach from the ball at contact.
-function racketMisses(s, bp, dt = 0, serve = false) {
+function racketMisses(s, bp, serve = false) {
   if (s.shaft && s.hasOrientation) {
     const head = racketHead(new THREE.Vector3().fromArray(s.shaft), new THREE.Vector3());
     const off = new THREE.Vector3(bp[0], bp[1], bp[2]).sub(head);   // from racket to ball
@@ -356,8 +355,7 @@ function racketMisses(s, bp, dt = 0, serve = false) {
       if (Math.abs(off.z) > 0.25) parts.push(`${Math.abs(off.z).toFixed(1)} m ${off.z > 0 ? 'in front of' : 'behind'} the ball`);
       $('h-timing').textContent = `racket missed${parts.length ? ': ' + parts.join(', ') : ''}`;
       debug.lastMiss = { off: off.toArray(), dist: off.length() };
-      rally.swungAt = true;
-      info.show(missCard({ why: 'racket', dt, window: TUNE.timingWindow, parts, reach: TUNE.reach, type: s.type, speedDeg: s.speedDeg, serve }));
+      info.show(swingCard(s, serve ? 'serve' : s.type));
       return true;
     }
   }
@@ -430,10 +428,7 @@ function hitBall(s, dt) {
   ball = newBall(from, v, spinOf(v.map((x) => x / shotSpeed)));
   rally.phase = 'outgoing';
   rally.shot = { type: s.type, high, speed: shotSpeed, heading, elev, neutral, topspin, dt };
-  rally.shot.info = { type: s.type, smash, high, dt, timingDeg, faceDeg, centreDeg, heading, faceYaw: s.faceYaw, tilt, path, hasOrientation: s.hasOrientation,
-    faceHeight, pathHeight, closedPenalty, closedSafe: TUNE.closedSafe, spinPath, spinFace, topspin, elev, neutral,
-    speed: shotSpeed, speedDeg: s.speedDeg, slowed: (1 - shotSpeed / speed) * 100 };
-  info.show(hitCard(rally.shot.info));
+  info.show(swingCard(s));
   rally.from = from.map((v) => +v.toFixed(2));
   session.hits++;
   updateSession();
@@ -478,7 +473,6 @@ showScore();
 
 function finishRally(result, cls) {
   debug.results.push(result);
-  shotOutcome(result, cls);
   secondServe = false;
   if (ballMode === 'rally') { const text = scorePoint(result); if (text !== result) { flash(text, cls); flashHold = true; } }
   debug.bounces = (debug.bounces || []).concat([ball?.firstBounce && ball.firstBounce.map((v) => +v.toFixed(2))]);
@@ -496,17 +490,6 @@ function updateSession() {
   $('s-hits').textContent = session.hits;
   $('s-in').textContent = session.in;
   $('s-streak').textContent = session.streak;
-}
-
-// Adds the result of the player's own shot (or a ball they let go) to the info card.
-function shotOutcome(result, cls) {
-  if (!rally) return;
-  if (result === 'MISS') { if (!rally.swungAt) info.show(noSwingCard()); return; }
-  if (!rally.shot?.info || rally.shot.outcomeShown || rally.cpu) return;
-  rally.shot.outcomeShown = true;
-  const bounce = ball?.firstBounce;
-  const hint = rally.shot.type === 'serve' ? serveOutcomeHint(result, rally.shot, bounce, serveSide) : hitOutcomeHint(result, rally.shot, bounce);
-  info.outcome(result, cls, hint);
 }
 
 let flashTimer = 0, flashHold = false;
@@ -569,7 +552,6 @@ function showMarker([x, z], good) {
 // Your ball landed in: count it and send the opponent to where it can hit it.
 function cpuChase(now) {
   session.in++; session.streak++; updateSession();
-  shotOutcome('IN', 'good');
   showMarker(ball.firstBounce, true);
   rally.phase = 'cpu';
   const sim = newBall(ball.p, ball.v, ball.w);
@@ -645,7 +627,6 @@ function cpuServeUpdate(now, dt) {
 }
 // A serve that missed the box: second serve, or the point after two faults.
 function serveFault(byCpu) {
-  if (!byCpu && !secondServe) shotOutcome(ball?.hitNet || (ball?.firstBounce && ball.firstBounce[1] > 0) ? 'NET' : 'FAULT', 'bad');
   if (!secondServe) {
     secondServe = true;
     flash('FAULT', byCpu ? 'good' : 'bad');
@@ -750,7 +731,7 @@ const serveSwingCounts = (s) => rally.phase === 'toss' && !rally.hit && s.t - ra
 function serveSwing(s) {
   if (!serveSwingCounts(s)) return;
   const bp = tossBallAt(s.t);
-  if (racketMisses(s, bp, 0, true)) return;
+  if (racketMisses(s, bp, true)) return;
   rally.hit = true;
   session.balls++; session.hits++;
   updateSession();
@@ -771,10 +752,6 @@ function serveSwing(s) {
   let tx = boxX * COURT.singlesHalfWidth / 2 - aim * (COURT.singlesHalfWidth / 2 - 0.35);
   let tz = -(COURT.serviceLine - TUNE.serveDepth) - tilt * TUNE.serveFaceDepth;   // open face = longer
   const scatter = TUNE.serveScatter * Math.max(0, speed - 30) / 30 * (1 - kickShare);
-  const spotX = Math.abs(tx) / COURT.singlesHalfWidth;     // 0 = centre line (T), 1 = sideline
-  const serveInfo = { contactH: bp[1], path, pathSideDeg: s.pathSideDeg || 0, topspin, side, faceYaw: s.faceYaw || 0, tilt,
-    spot: spotX < 0.33 ? 'T' : spotX < 0.67 ? 'middle of the box' : 'wide corner', aimPct: Math.round(Math.abs(aim) * 100),
-    depth: tilt * TUNE.serveFaceDepth, speed, speedDeg: s.speedDeg, kickSlow: kickShare * 60, scatter };
   tx += rand(-1, 1) * scatter; tz += rand(-1, 1) * scatter;
   const spinOf = (dir) => { const w = spinFor(dir, topspin); w[1] = side; return w; };
   // Aim so the bounce lands on the spot, curve included.
@@ -796,9 +773,9 @@ function serveSwing(s) {
   $('h-ball').textContent = `${(speed * 3.6).toFixed(0)} km/h`;
   const sideTxt = Math.abs(side) > 20 ? `, ${side > 0 ? 'curving left' : 'curving right'} ${(Math.abs(side) * 9.55).toFixed(0)} rpm` : '';
   $('h-spin').textContent = (topspin > TUNE.kickFrom ? `kick ${(topspin * 9.55).toFixed(0)} rpm` : `${(topspin * 9.55).toFixed(0)} rpm`) + sideTxt;
-  $('h-type').textContent = topspin > TUNE.kickFrom ? 'kick serve' : Math.abs(side) > TUNE.sliceFrom ? 'slice serve' : 'flat serve';
-  rally.shot.info = serveInfo;
-  info.show(serveCard(serveInfo, TUNE));
+  const serveType = topspin > TUNE.kickFrom ? 'kick serve' : Math.abs(side) > TUNE.sliceFrom ? 'slice serve' : 'flat serve';
+  $('h-type').textContent = serveType;
+  info.show(swingCard(s, serveType));
 }
 function judgeServe(ev, now) {
   if (ev.includes('net')) { serveDone('NET', 'bad'); return; }
