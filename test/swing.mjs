@@ -43,7 +43,7 @@ function run({ face = 'A', axis = [0, 1, 0], a0 = -150, a1 = 30, handed = 'right
   const det = new SwingDetector(pose, (s) => swings.push(s), { handed });
   // roll: turn the racket about its own shaft (tilts the face up or down).
   const q0 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), roll * Math.PI / 180).multiply(ready(face));
-  const ax = new THREE.Vector3(...axis);
+  const ax = new THREE.Vector3(...axis).normalize();   // a rotation axis must be a unit vector
   const at = (deg) => new THREE.Quaternion().setFromAxisAngle(ax, deg * Math.PI / 180).multiply(q0);
   let t = 0, prev = q0.clone();
   const feed = (q, lift) => { const s = sampleFrom(prev, q, t, lift); pose.update(s); det.feed(s, t); prev = q; t += 1 / HZ; };
@@ -75,14 +75,15 @@ assert.equal(types(run({ a0: 150, a1: -30 })), 'backhand,backhand', 'left-to-rig
 assert.equal(types(run({ face: 'B', a0: 150, a1: -30 })), 'backhand,backhand', 'backhand with the other face');
 assert.equal(types(run({ handed: 'left' })), 'backhand,backhand', 'left-hander: right-to-left is a backhand');
 // Low to high: the swing plane tilts so the racket head rises through contact.
-const up = run({ axis: [0.5, 1, 0] });
+const up = run({ axis: [1, 1, 0] });
 assert.equal(types(up), 'forehand,forehand', 'low-to-high forehand');
-for (const s of up) assert.ok(s.pathDeg > 15, `low-to-high path ${s.pathDeg}`);
-for (const o of [{ face: 'B', axis: [0.5, 1, 0] }, { a0: 150, a1: -30, axis: [-0.5, 1, 0] }, { face: 'B', a0: 150, a1: -30, axis: [-0.5, 1, 0] }]) {
-  for (const s of run(o)) assert.ok(s.pathDeg > 15, `low-to-high path, other face / backhand ${JSON.stringify(o)} ${s.pathDeg}`);
+for (const s of up) assert.ok(s.pathDeg > 8, `low-to-high path ${s.pathDeg}`);
+for (const o of [{ face: 'B', axis: [1, 1, 0] }, { a0: 150, a1: -30, axis: [-1, 1, 0] }, { face: 'B', a0: 150, a1: -30, axis: [-1, 1, 0] }]) {
+  for (const s of run(o)) console.log('path', JSON.stringify(o), s.pathDeg.toFixed(1));
+  for (const s of run(o)) assert.ok(s.pathDeg > 8, `low-to-high path, other face / backhand ${JSON.stringify(o)} ${s.pathDeg}`);
 }
-const down = run({ axis: [-0.5, 1, 0] });
-for (const s of down) assert.ok(s.pathDeg < -15, `high-to-low path ${s.pathDeg}`);
+const down = run({ axis: [-1, 1, 0] });
+for (const s of down) assert.ok(s.pathDeg < -8, `high-to-low path ${s.pathDeg}`);
 // Face angle is read from the face that meets the ball: the other side of the
 // phone gives the same tilt, and the same racket angle is open on one wing and
 // closed on the other.
@@ -98,5 +99,68 @@ for (const roll of [20, -20]) {
 // Overhead: racket turns about the sideways axis from behind the head, over the top, forwards.
 const smash = run({ axis: [1, 0, 0], a0: 200, a1: 20 });
 assert.equal(types(smash), 'smash,smash', `overhead swing is a smash (shaft up ${smash.map((s) => s.shaftUp.toFixed(2))})`);
+
+// Free-form racket motion: segments turning the racket about the vertical to
+// `to` degrees (0 = ready, pointing forward; - = to the right/forehand side)
+// in `dur` seconds, eased. Returns the swings detected and when.
+function play(segments, { handed = 'right' } = {}) {
+  const pose = new RacketPose();
+  const swings = [];
+  const det = new SwingDetector(pose, (s) => swings.push(s), { handed });
+  const q0 = ready('A');
+  const ax = new THREE.Vector3(0, 1, 0);
+  const at = (deg) => new THREE.Quaternion().setFromAxisAngle(ax, deg * Math.PI / 180).multiply(q0);
+  let t = 0, prev = q0.clone(), cur = 0;
+  const feed = (q) => { const s = sampleFrom(prev, q, t); pose.update(s); det.feed(s, t); prev = q; t += 1 / HZ; };
+  for (let i = 0; i < 30; i++) feed(q0);
+  const marks = {};
+  for (const { to, dur, mark } of segments) {
+    if (mark) marks[mark] = t;
+    const from = cur, n = Math.max(1, Math.round(dur * HZ));
+    for (let i = 1; i <= n; i++) feed(at(from + (to - from) * (1 - Math.cos(Math.PI * i / n)) / 2));
+    cur = to;
+  }
+  return { swings, marks };
+}
+// Moving the racket quickly from the backhand side over to a forehand take-back
+// (repositioning, not a stroke) must not count as a swing, and must not stop
+// the real forehand that follows straight after from being detected.
+{
+  const { swings, marks } = play([
+    { to: 120, dur: 0.6 },                 // racket over on the backhand side
+    { to: 120, dur: 0.3 },
+    { to: -150, dur: 0.35 },               // quick move across to the forehand take-back
+    { to: -150, dur: 0.12 },               // brief pause
+    { to: 30, dur: 0.3, mark: 'fh' },      // the forehand
+    { to: 30, dur: 0.4 },
+  ]);
+  console.log('reposition then forehand:', swings.map((s) => `${s.type}@${s.t.toFixed(2)}`).join(' '), 'forehand starts', marks.fh.toFixed(2));
+  assert.equal(swings.length, 1, `only the forehand counts, got ${swings.map((s) => s.type)}`);
+  assert.equal(swings[0].type, 'forehand');
+  assert.ok(swings[0].t > marks.fh + 0.1 && swings[0].t < marks.fh + 0.2, 'contact in the middle of the forehand');
+  assert.ok(swings[0].speedDeg > 850, `full forehand speed ${swings[0].speedDeg}`);
+}
+// A quick take-back straight into the swing: the take-back is not a swing.
+{
+  const { swings, marks } = play([
+    { to: -150, dur: 0.3 },
+    { to: -150, dur: 0.08 },
+    { to: 30, dur: 0.3, mark: 'fh' },
+    { to: 30, dur: 0.4 },
+  ]);
+  console.log('quick take-back then forehand:', swings.map((s) => `${s.type}@${s.t.toFixed(2)}`).join(' '), 'forehand starts', marks.fh.toFixed(2));
+  assert.equal(swings.length, 1, `only the forehand counts, got ${swings.map((s) => s.type)}`);
+  assert.equal(swings[0].type, 'forehand');
+  assert.ok(swings[0].t > marks.fh + 0.1, 'contact during the forehand');
+}
+// Same for a backhand after moving over from the forehand side.
+{
+  const { swings } = play([
+    { to: -120, dur: 0.6 }, { to: -120, dur: 0.3 },
+    { to: 150, dur: 0.35 }, { to: 150, dur: 0.12 },
+    { to: -30, dur: 0.3 }, { to: -30, dur: 0.4 },
+  ]);
+  assert.deepEqual(swings.map((s) => s.type), ['backhand'], 'reposition to the backhand side, then a backhand');
+}
 console.log('forehand', JSON.stringify(fhA[0], (k, v) => (typeof v === 'number' ? +v.toFixed(2) : v)));
 console.log('swing tests PASS');

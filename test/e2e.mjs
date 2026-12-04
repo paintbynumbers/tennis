@@ -161,7 +161,12 @@ try {
     await host.waitForTimeout(600);   // walk to the serving spot
     const n = await host.evaluate(() => window.__practice.results.length);
     await host.evaluate(() => window.__practice.toss(1.1));
+    // The panel starts afresh at the toss: nothing left over from the last serve.
+    const panel = await host.evaluate(() => ['h-type', 'h-speed', 'h-face', 'h-spin', 'h-ball'].map((id) => document.getElementById(id).textContent).join('|'));
+    if (panel !== 'serve|–|–|–|–') throw new Error(`stale swing panel after the toss: ${panel}`);
     await host.evaluate((x) => window.__practice.perfectServe(2.35, x), serveExtras[i]);
+    const after = await host.evaluate(() => document.getElementById('h-ball').textContent);
+    if (after === '–') throw new Error('the panel should show the serve right away');
     await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot, bounce: window.__practice.bounces.at(-1) }));
     console.log('serve ->', r.result, JSON.stringify(r.shot), 'bounce', JSON.stringify(r.bounce));

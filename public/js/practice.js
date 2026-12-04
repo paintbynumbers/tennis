@@ -316,9 +316,12 @@ function predictCross(from, v, spin, high) {
 
 function onSwing(s) {
   debug.swings.push(s);
-  showSwing(s);
-  if (rally?.kind === 'serve') { serveSwing(s); return; }
+  // The panel shows only swings at a ball that is there to be hit. Waggles
+  // between shots, the follow-through and getting back to the ready position
+  // used to overwrite the shot just played.
+  if (rally?.kind === 'serve') { if (serveSwingCounts(s)) { showSwing(s); serveSwing(s); } return; }
   if (!rally || rally.phase !== 'incoming' || rally.hit) return;
+  showSwing(s);
   const crossAt = rally.actualCross?.t ?? rally.crossAt;
   const dt = s.t - crossAt;              // + late, - early
   if (Math.abs(dt) > TUNE.timingWindow) {
@@ -425,11 +428,14 @@ function hitBall(s, dt) {
   $('h-spin').textContent = topspin > 300 ? `heavy topspin ${rpm} rpm` : topspin > 60 ? `topspin ${rpm} rpm` : topspin < -40 ? `slice ${rpm} rpm` : 'flat';
 }
 
+function clearSwingPanel() {
+  for (const id of ['h-type', 'h-speed', 'h-timing', 'h-face', 'h-spin', 'h-ball']) $(id).textContent = '–';
+}
 function showSwing(s) {
+  clearSwingPanel();
   $('h-type').textContent = s.type;
   $('h-speed').textContent = `${s.speedDeg.toFixed(0)} °/s`;
   $('h-face').textContent = s.hasOrientation ? `${s.faceTilt >= 0 ? 'open' : 'closed'} ${Math.abs(s.faceTilt).toFixed(0)}°, ${s.faceYaw >= 0 ? 'left' : 'right'} ${Math.abs(s.faceYaw).toFixed(0)}°` : 'no orientation';
-  $('h-timing').textContent = '–';
 }
 
 let match = newMatch();
@@ -695,6 +701,8 @@ function toss(rise) {
   const h = ballInHand(new THREE.Vector3());
   ball = newBall([h.x, h.y, h.z], [0, Math.sqrt(2 * 9.81 * rise), 0]);
   rally = { kind: 'serve', phase: 'toss', hit: false, hist: [], tossAt: performance.now() / 1000 };
+  clearSwingPanel();
+  $('h-type').textContent = 'serve';
   $('h-timing').textContent = `toss ${(h.y + rise).toFixed(1)} m high`;
 }
 // Ball position at time t during the toss (recorded every frame).
@@ -705,8 +713,10 @@ function tossBallAt(t) {
   for (const e of h) if (Math.abs(e.t - t) < Math.abs(best.t - t)) best = e;
   return best.p;
 }
+// A swing at the tossed ball (the toss flick itself is not a serve).
+const serveSwingCounts = (s) => rally.phase === 'toss' && !rally.hit && s.t - rally.tossAt >= 0.3;
 function serveSwing(s) {
-  if (rally.phase !== 'toss' || rally.hit || s.t - rally.tossAt < 0.3) return;   // the toss flick itself is not a serve
+  if (!serveSwingCounts(s)) return;
   const bp = tossBallAt(s.t);
   if (racketMisses(s, bp)) return;
   rally.hit = true;
@@ -746,7 +756,7 @@ function serveSwing(s) {
   rally.phase = 'outgoing';
   rally.shot = { type: 'serve', speed, heading, elev, topspin, sidespin: side, aimAt: [+tx.toFixed(2), +tz.toFixed(2)] };
   phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
-  $('h-type').textContent = 'serve';
+  $('h-timing').textContent = `hit ${bp[1].toFixed(1)} m high`;
   $('h-ball').textContent = `${(speed * 3.6).toFixed(0)} km/h`;
   const sideTxt = Math.abs(side) > 20 ? `, ${side > 0 ? 'curving left' : 'curving right'} ${(Math.abs(side) * 9.55).toFixed(0)} rpm` : '';
   $('h-spin').textContent = (topspin > 200 ? `kick ${(topspin * 9.55).toFixed(0)} rpm` : `${(topspin * 9.55).toFixed(0)} rpm`) + sideTxt;

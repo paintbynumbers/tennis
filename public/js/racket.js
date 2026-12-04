@@ -70,7 +70,9 @@ export const SWING_DEFAULTS = {
   startSpeed: 5,      // rad/s (~290 deg/s): a swing begins
   minPeak: 7,         // rad/s (~400 deg/s): weaker motions are ignored
   releaseRatio: 0.85, // contact is reported once speed falls below this share of the peak
-  rearmMs: 300,       // quiet time before the next swing can start
+  rearmMs: 120,       // quiet time after a swing before the next one can start
+  minForward: 0.3,    // share of the racket head's motion that must go forwards (towards the net):
+                      // a take-back or moving the racket across to the other side is not a swing
   smashShaftUp: 0.55, // racket pointing this far upwards at contact = smash
   handed: 'right',
 };
@@ -111,7 +113,7 @@ export class SwingDetector {
     if (this.state === 'idle') {
       if (speed >= o.startSpeed && t - this.quietSince >= 0) {
         this.state = 'active';
-        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, pathW: 0, n: 0, q: new THREE.Quaternion(), hv: new THREE.Vector3() };
+        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, fwd: 0, pathW: 0, n: 0, q: new THREE.Quaternion(), hv: new THREE.Vector3() };
       } else return null;
     }
 
@@ -122,7 +124,7 @@ export class SwingDetector {
       // or high-to-low (-). Faster samples weigh more, so the path near contact wins.
       const hv = this.hv;
       const m = hv.length();
-      if (m > 1e-6) { s.lift += hv.y * m; s.pathW += m * m; }
+      if (m > 1e-6) { s.lift += hv.y * m; s.fwd -= hv.z * m; s.pathW += m * m; }
       // How far the racket shaft has turned about the vertical (counter-clockwise +).
       const h = this.heading();
       if (h != null && s.lastHeading != null) {
@@ -138,9 +140,26 @@ export class SwingDetector {
         if (m > 1e-6) s.hv.copy(hv);
       }
       if (speed < s.peak * o.releaseRatio || t - s.start > 0.8) {
-        this.state = 'cooldown';
-        if (s.peak >= o.minPeak) return this.emit(s, t);
+        // Forward share of the racket head's path (1 = straight at the net, - = backwards).
+        // Without orientation there is no path: take every swing.
+        const forward = s.pathW > 0 ? s.fwd / s.pathW : 1;
+        if (s.peak >= o.minPeak && forward >= o.minForward) {
+          this.state = 'cooldown';
+          return this.emit(s, t);
+        }
+        // Not a stroke (too slow, or the racket was being taken back or moved
+        // across to the other side). Don't hold up the stroke that usually
+        // follows straight after: re-arm as soon as the racket slows down or
+        // starts speeding up again.
+        this.state = 'settle';
+        this.lastSpeed = speed;
       }
+      return null;
+    }
+
+    if (this.state === 'settle') {
+      if (speed < o.startSpeed * 0.6 || speed > this.lastSpeed) { this.state = 'idle'; this.quietSince = t; }
+      this.lastSpeed = speed;
       return null;
     }
 
