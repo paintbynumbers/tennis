@@ -61,6 +61,13 @@ try {
     if (i === 0) await host.screenshot({ path: 'test/practice.png' });
   }
   if (!results.every((r) => r === 'IN' || r === 'DEEP')) throw new Error('perfect swings should land in');
+  // Shot info card: shows the factors behind the hit and then the outcome.
+  {
+    const card = await host.evaluate(() => ({ text: document.getElementById('info').innerText, shown: document.getElementById('info').classList.contains('show') }));
+    console.log('info card:', JSON.stringify(card.text));
+    if (!card.shown || !/Timing/.test(card.text) || !/Swing path/.test(card.text) || !/(IN|DEEP)/.test(card.text)) throw new Error('shot info card should show the hit and its outcome');
+    await host.screenshot({ path: 'test/info-hit.png' });
+  }
 
   // Tuning panel: a slider changes the setting, survives a reload, and Reset restores it.
   {
@@ -113,6 +120,9 @@ try {
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot }));
     console.log('badly closed face ->', r.result, JSON.stringify(r.shot));
     if (r.result !== 'NET') throw new Error('a badly closed face should hit the net');
+    const t = await host.evaluate(() => document.getElementById('info').innerText);
+    console.log('info card (net):', JSON.stringify(t));
+    if (!/too low to clear the net/.test(t) || !/closed past/.test(t)) throw new Error('the info card should say why the ball hit the net');
   }
 
   // Racket position counts: aimed at the ball it hits, a smash at a ground ball misses.
@@ -125,6 +135,10 @@ try {
     const r = await host.evaluate(() => ({ hit: window.__practice.rally.hit, miss: window.__practice.lastMiss }));
     console.log('racket at the ball -> hit', hit, '; smash at a ground ball ->', JSON.stringify(r));
     if (!hit || r.hit || !r.miss) throw new Error('racket position should decide hit or miss');
+    const t = await host.evaluate(() => document.getElementById('info').innerText);
+    console.log('info card (miss):', JSON.stringify(t));
+    if (!/racket not at the ball/.test(t)) throw new Error('the info card should explain a racket miss');
+    await host.screenshot({ path: 'test/info-miss.png' });
   }
 
   // Match vs computer: you serve first; a good serve is returned. Then the computer serves and you return it.
@@ -171,6 +185,29 @@ try {
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot, bounce: window.__practice.bounces.at(-1) }));
     console.log('serve ->', r.result, JSON.stringify(r.shot), 'bounce', JSON.stringify(r.bounce));
     if (r.result !== 'IN') throw new Error('a well-hit serve should land in the service box');
+    const t = await host.evaluate(() => document.getElementById('info').innerText);
+    const want = i === 2 ? 'Slice serve' : 'Flat serve';
+    if (!t.includes(want) || !/Kick.*Slice/s.test(t)) throw new Error(`the info card should show the serve type table (${want}): ${t}`);
+    if (i === 2) { console.log('info card (serve):', JSON.stringify(t)); await host.screenshot({ path: 'test/info-serve.png' }); }
+  }
+  // A kick serve: brushing up.
+  {
+    await host.waitForFunction(() => window.__practice.rally?.kind === 'serve' && window.__practice.rally.phase === 'ready', null, { timeout: 15000 });
+    await host.waitForTimeout(600);
+    await host.evaluate(() => window.__practice.toss(1.1));
+    await host.evaluate(() => window.__practice.perfectServe(2.35, { lift: 4 }));
+    const t = await host.evaluate(() => document.getElementById('info').innerText);
+    console.log('info card (kick):', JSON.stringify(t.split('\n')[0]));
+    if (!t.includes('Kick serve')) throw new Error('a low-to-high serve should be called a kick');
+  }
+  // The toggle hides the card and is remembered.
+  {
+    await host.click('#infobtn');
+    const r = await host.evaluate(() => ({ shown: document.getElementById('info').classList.contains('show'), stored: localStorage.getItem('tennis.info'), label: document.getElementById('infobtn').textContent }));
+    console.log('info toggle:', JSON.stringify(r));
+    if (r.shown || r.stored !== 'off' || !r.label.includes('off')) throw new Error('the shot info toggle should hide the card and be saved');
+    await host.keyboard.press('i');
+    if (await host.evaluate(() => localStorage.getItem('tennis.info')) !== 'on') throw new Error('I should toggle shot info back on');
   }
 
   // High balls: a perfectly timed smash lands in.
