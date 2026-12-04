@@ -866,8 +866,36 @@ function shoulderPos(out) {
   const c = Math.cos(bodyYaw), sn = Math.sin(bodyYaw), sx = side * 0.26;
   return out.set(player.position.x + sx * c, 1.38, player.position.z - sx * sn);
 }
+// How far the arm is in the serve's trophy / racket-drop position (0..1): after
+// the toss, with the racket pointing back behind the head or hanging down the
+// back. Then the upper arm is up and the racket pivots at the elbow behind the
+// head, on the racket side. With the racket pointing up (contact) it is 0, so
+// the straight arm from the shoulder takes over again.
+const smooth = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function elbowShare(shaft) {
+  if (!playerServes() || rally?.phase !== 'toss' || rally.hit || viewNow() === 'first') return 0;
+  const back = smooth(shaft.z + Math.max(0, -shaft.y) * 0.3, -0.05, 0.3);   // pointing behind the player
+  return back * (1 - smooth(shaft.y, 0.4, 0.7));                            // fades out as the racket comes up
+}
+const elbowV = new THREE.Vector3(), forearmV = new THREE.Vector3();
+// Racket hand for this shaft direction: a straight arm from the racket shoulder,
+// blended into an elbow pivot behind the head during the serve.
+function handPos(shaft, out) {
+  shoulderPos(out);
+  const w = elbowShare(shaft);
+  if (w <= 0) return out.addScaledVector(shaft, armLength());
+  const side = handed === 'right' ? 1 : -1;
+  const c = Math.cos(bodyYaw), sn = Math.sin(bodyYaw);
+  const local = (x, y, z, v) => v.set(x * c + z * sn, y, -x * sn + z * c);
+  // Elbow up and out at about shoulder height; forearm up and a little back, so
+  // the hand is behind the head on the racket side whichever way the racket hangs.
+  const elbow = local(side * 0.14, 0.12, 0.03, elbowV).add(out);
+  const hand = local(-side * 0.04, 0.27, 0.07, forearmV).add(elbow);
+  const straight = out.addScaledVector(shaft, armLength());
+  return straight.lerp(hand, w);
+}
 function racketHead(shaft, out) {
-  shoulderPos(out).addScaledVector(shaft, armLength() + STRINGS_FROM_HAND);
+  handPos(shaft, out).addScaledVector(shaft, STRINGS_FROM_HAND);
   out.y = Math.max(out.y, 0.55 + STRINGS_FROM_HAND * Math.max(0, shaft.y));
   return out;
 }
@@ -885,11 +913,12 @@ function render() {
   if (Math.abs(h) > 2.6) h = lastHeading;                 // pointing straight back: keep the last turn
   lastHeading = h;
   const maxYaw = 80 * Math.PI / 180;
-  const yawTarget = flat > 0 ? Math.max(-maxYaw, Math.min(maxYaw, h * TUNE.bodyTurn)) * flat : bodyYaw;
+  const ew = elbowShare(shaftDir);   // serve trophy position: the shoulders don't chase the racket to the backhand side
+  const yawTarget = flat > 0 && ew < 1 ? Math.max(-maxYaw, Math.min(maxYaw, h * TUNE.bodyTurn)) * flat * (1 - ew) : bodyYaw;
   bodyYaw += (yawTarget - bodyYaw) * 0.35;
   upper.rotation.y = bodyYaw;
   shoulderPos(shoulder);
-  hand.copy(shoulder).addScaledVector(shaftDir, armLength());
+  handPos(shaftDir, hand);
   hand.y = Math.max(hand.y, 0.55);
   racket.position.copy(hand);
   player.visible = !fp;
