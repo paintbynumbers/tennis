@@ -237,6 +237,29 @@ try {
     if (r.shot?.type !== 'smash' || !['IN', 'DEEP'].includes(r.result)) throw new Error('perfect smash should land in');
     if (i === 0) await host.screenshot({ path: 'test/smash.png' });
   }
+  // At the net: groundstroke balls are volleyed before they bounce and land in.
+  await host.selectOption('#balls', 'ground');
+  await host.keyboard.press('n');
+  if (!(await host.evaluate(() => window.__practice.atNet))) throw new Error('N should send the player to the net');
+  for (let i = 0; i < 3; i++) {
+    await host.waitForFunction(() => window.__practice.rally?.phase === 'incoming' && window.__practice.rally.kind === 'ground' && window.__practice.rally.volley, null, { timeout: 15000 });
+    const n = await host.evaluate(() => window.__practice.results.length);
+    await host.evaluate((k) => window.__practice.perfectSwing(k === 1 ? 'backhand' : 'forehand', { shaft: 'ball' }), i);
+    await host.waitForFunction((k) => window.__practice.results.length > k, n, { timeout: 15000 });
+    const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: { ...window.__practice.rally.shot, bounce: window.__practice.bounces.at(-1), from: window.__practice.rally.from }, card: window.__practice.info.last }));
+    console.log('volley ->', r.result, JSON.stringify(r.shot), JSON.stringify(r.card[0]));
+    if (!r.shot.volley || r.shot.from[2] > 4) throw new Error('a ball met at the net should be a volley');
+    if (!/volley$/.test(r.card[0][1])) throw new Error('the info card should say volley');
+    if (!['IN', 'DEEP'].includes(r.result)) throw new Error('a perfect volley should land in');
+    if (i === 0) await host.screenshot({ path: 'test/volley.png' });
+  }
+  // Back to the baseline: groundstrokes again.
+  await host.click('#netbtn');
+  await host.waitForFunction(() => window.__practice.rally?.phase === 'incoming' && !window.__practice.rally.volley, null, { timeout: 15000 });
+  // In a match every point starts from the baseline.
+  await host.evaluate(() => window.__practice.setNet(true));
+  await host.selectOption('#balls', 'rally');
+  await host.waitForFunction(() => !window.__practice.atNet, null, { timeout: 15000 });
   await host.waitForTimeout(300);
   await host.screenshot({ path: 'test/host.png' });
   ok = errors.length === 0;

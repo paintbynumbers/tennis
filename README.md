@@ -18,6 +18,14 @@ the server only relays the connection setup (SDP and ICE candidates).
   button opens a slider for every swing-to-ball setting (`public/js/tuning.js`), saved in
   the browser; "Copy settings" copies the changed values as JSON. The ball machine can
   send groundstrokes, high balls (to smash) or a mix.
+  **At the net:** "To the net" (key N, the menu button or the big button on the phone) moves
+  the player in to volley. The ball is met before it bounces, a little in front of the body; a
+  loopy ball is met where it has come down to volley height (the player steps back for it), and
+  a ball too deep to volley is played after the bounce from the baseline. A volley is a short
+  punch: less pace from the swing, some from the incoming ball, a little backspin and a shorter
+  length. The info card says "Forehand volley" or "Backhand volley". At the net the machine
+  feeds flatter balls through waist height, and in a match the computer tries to pass you low
+  and wide. In a match every point starts from the baseline again.
 - `public/js/racket.js`: racket pose from the phone's orientation angles, calibration,
   and the swing detector: forehand or backhand from which way the racket shaft turns
   during the swing, smash when the racket points up at contact. The gyroscope's rotation

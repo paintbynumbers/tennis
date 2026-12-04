@@ -22,6 +22,15 @@ const TUNE = {
   sideBack: 0.9,          // backhand: same, on the other side
   bodyTurn: 0.5,          // share of the racket's turn the shoulders follow (wind-up away, then into the swing)
   playerSpeed: 7,         // m/s auto movement
+  netZ: 3.2,              // m from the net where the player stands to volley
+  volleyReach: 0.6,       // m in front of the body the ball is volleyed
+  volleyHigh: 1.7,        // m: a loopy ball is volleyed where it has come down to this height (step back to meet it)
+  volleyDeep: 6.4,        // m from the net: a ball that only comes down behind this goes over you (back to the baseline)
+  volleyBase: 11,         // m/s volley speed from a minimum swing (a short punch)
+  volleyPerRad: 0.6,      // m/s more per rad/s of racket speed
+  volleyPace: 0.3,        // share of the incoming ball's speed a volley sends back
+  volleyDist: 10,         // m from contact to bounce for a neutral volley
+  volleySpin: -30,        // rad/s: a neutral volley has a little backspin (a punch, not a full swing)
   timingWindow: 0.20,     // s either side of the ideal contact moment
   cpuSpeed: 6,            // m/s the computer opponent runs
   cpuError: 0.15,         // share of the opponent's shots that miss (net, long or wide)
@@ -203,7 +212,11 @@ function setStatus(text, state) {
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
   onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); watchToss(s, t); },
-  onControl: (msg) => { if (msg.type === 'calibrate') calibrate(); },
+  onControl: (msg) => {
+    if (msg.type === 'calibrate') calibrate();
+    if (msg.type === 'net') setNet(!atNet);
+    if (msg.type === 'hello') phone.send({ type: 'net', on: atNet });
+  },
 });
 
 function calibrate() {
@@ -221,7 +234,7 @@ const setView = (v) => { view = v; $('view').value = v; store.set('tennis.view',
 $('view').onchange = (e) => setView(e.target.value);
 let ballMode = store.get('tennis.balls', 'ground');
 $('balls').value = ballMode;
-$('balls').onchange = (e) => { ballMode = e.target.value; store.set('tennis.balls', ballMode); if (ballMode === 'rally') match = newMatch(); showScore(); };
+$('balls').onchange = (e) => { ballMode = e.target.value; store.set('tennis.balls', ballMode); if (ballMode === 'rally') match = newMatch(); if (ballMode === 'serve') setNet(false); showScore(); };
 
 // ---------- Game state ----------
 let level = 1;
@@ -231,7 +244,7 @@ let rally = null;           // { phase: 'incoming'|'outgoing', ... }
 let nextFeed = 1.5;         // seconds until the machine fires
 const session = { balls: 0, hits: 0, in: 0, streak: 0 };
 window.__stats = phone.stats;
-const debug = window.__practice = { shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
+const debug = window.__practice = { setNet: (on) => setNet(on), get atNet() { return atNet; }, shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
 
 const info = createShotInfo($('info'), { store, button: $('infobtn'), showFor: () => TUNE.infoShow });
 debug.info = info;
@@ -243,10 +256,32 @@ addEventListener('keydown', (e) => {
   if (e.key === 't' || e.key === 'T') toss(1.2);
   if (e.key === 'v' || e.key === 'V') setView(view === 'first' ? 'third' : 'first');
   if (e.key === 'i' || e.key === 'I') info.toggle();
+  if (e.key === 'n' || e.key === 'N') setNet(!atNet);
   if (e.key === ' ') { e.preventDefault(); togglePause(); }
 });
 
 const rand = (a, b) => a + Math.random() * (b - a);
+
+// ---------- At the net ----------
+// "To the net" (N, the menu button or the phone's button) moves the player in
+// to volley: the ball is met before it bounces, a little in front of the body.
+// In a match the player goes back to the baseline when the point ends; in
+// practice they stay at the net until sent back.
+let atNet = false;
+const standZ = () => (atNet ? TUNE.netZ : TUNE.playerZ);
+const contactZ = () => (atNet ? TUNE.netZ - TUNE.volleyReach : TUNE.hitZ);
+function setNet(on) {
+  if (ballMode === 'serve') on = false;
+  atNet = on;
+  $('netbtn').firstChild.textContent = on ? 'Back to baseline ' : 'To the net ';
+  phone.send({ type: 'net', on });
+  // A ball already on its way: meet it at the new spot if there is still time.
+  if (rally?.phase === 'incoming' && !rally.hit && !rally.actualCross && ball) {
+    const plan = planContact(performance.now() / 1000, rally.kind === 'high');
+    if (plan) Object.assign(rally, plan);
+  }
+}
+$('netbtn').onclick = () => setNet(!atNet);
 
 // Fires the ball from the machine and predicts the contact point: for a
 // groundstroke where it crosses the contact plane after the bounce, for a high
@@ -271,19 +306,67 @@ function feedBall(now, opts = {}) {
     spin = [0, 0, 0];
   } else {
     // Aim to bounce between the service line and the baseline, somewhere across the court.
+    // At the net the machine feeds volleys: flatter balls that come through at about waist height.
+    if (!opts.from && atNet) opts = { ...volleyFeed(), speed: m.speed + 4, spin: m.spin * 0.4 };
     const target = opts.target || [rand(-3.0, 3.0), rand(COURT.serviceLine + 0.5, COURT.halfLength - 2.2)];
     const dx = target[0] - from[0], dz = target[1] - from[2];
     const heading = Math.atan2(dx, dz) * 180 / Math.PI;   // towards +z
     const spinOf = (dir) => spinFor(dir, opts.spin ?? m.spin);
     // solveElevation works in the "towards -z" frame; mirror z for a ball heading to +z.
     const sp = opts.speed ?? m.speed;
-    const elev = solveElevation([from[0], from[1], -from[2]], -heading, sp, spinOf, Math.hypot(dx, dz), -15, 40);
+    const elev = opts.through ? elevThrough(from, heading, sp, spinOf, opts.through)
+      : solveElevation([from[0], from[1], -from[2]], -heading, sp, spinOf, Math.hypot(dx, dz), -15, 40);
     v = velocity(-heading, elev, sp);
     v[2] = -v[2];
     spin = spinOf(v.map((x) => x / sp));
   }
   ball = newBall(from, v, spin);
-  const cross = predictCross(from, v, spin, high) || { t: 2, p: [0, 1, TUNE.hitZ] };
+  rally = {
+    phase: 'incoming', kind: high ? 'high' : 'ground', launched: now,
+    actualCross: null, hit: false, cpu: !!opts.from,
+    ...(planContact(now, high) || planContact(now, high, true)),
+  };
+  session.balls++;
+  updateSession();
+}
+
+// A ball for the player at the net: through the volley spot at about waist
+// height, somewhere across the court (sideways: how far it may go from the middle).
+function volleyFeed(sideways = 2.8) {
+  const z = TUNE.netZ - TUNE.volleyReach, x = rand(-sideways, sideways);
+  return { target: [x, z], through: [x, rand(0.8, 1.35), z] };
+}
+// Elevation (degrees) that sends a ball heading towards +z through [x, y, z]
+// before it bounces, clearing the net.
+function elevThrough(from, heading, sp, spinOf, [, ty, tz]) {
+  const hAt = (elev) => {
+    const v = velocity(-heading, elev, sp); v[2] = -v[2];
+    const b = newBall(from, v, spinOf(v.map((x) => x / sp)));
+    for (let i = 0; i < 2400 && !b.done; i++) {
+      step(b, 1 / 240);
+      if (b.hitNet || b.bounces) return -1;
+      if (b.p[2] >= tz) return b.p[1];
+    }
+    return -1;
+  };
+  let lo = -10, hi = 30;
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (hAt(mid) < ty) lo = mid; else hi = mid; }
+  return hi;
+}
+
+// Where and when to meet the ball now in flight, from where the player
+// stands: a groundstroke after the bounce, a volley (at the net) before it, a
+// high ball as it comes down through overhead height. Null when the ball won't
+// come through that spot (e.g. it is already past it). force: a fallback plan.
+function planContact(now, high, force = false) {
+  let plane = contactZ(), volley = atNet && !high;
+  let cross = predictCross(ball.p, ball.v, ball.w, high, plane, volley, ball.bounces);
+  if (volley && (!cross || cross.p[2] > TUNE.volleyDeep)) {
+    // Too deep to volley: run back and play it after the bounce.
+    plane = TUNE.hitZ; volley = false;
+    cross = predictCross(ball.p, ball.v, ball.w, high, plane, false, ball.bounces);
+  }
+  if (!cross) { if (!force) return null; cross = { t: 2, p: [0, 1, plane] }; }
   const hs = handed === 'right' ? 1 : -1;
   let targetX, targetZ, forehand = true;
   if (high) {
@@ -294,28 +377,30 @@ function feedBall(now, opts = {}) {
     const fhX = cross.p[0] - TUNE.sideFore * hs, bhX = cross.p[0] + TUNE.sideBack * hs;
     forehand = Math.abs(fhX - player.position.x) <= Math.abs(bhX - player.position.x) + 0.3;
     targetX = cross.p[0] - (forehand ? TUNE.sideFore : -TUNE.sideBack) * hs;
-    targetZ = TUNE.playerZ;
+    targetZ = volley ? cross.p[2] + TUNE.volleyReach : TUNE.playerZ;
   }
-  rally = {
-    phase: 'incoming', kind: high ? 'high' : 'ground', launched: now, crossAt: now + cross.t, crossP: cross.p,
-    actualCross: null, forehand, targetX, targetZ, hit: false, cpu: !!opts.from,
-  };
-  session.balls++;
-  updateSession();
+  return { crossAt: now + cross.t, crossP: cross.p, forehand, targetX, targetZ, plane, volley };
 }
 
 // True when the ball has just passed the contact point of this kind of ball.
-function crossed(b, prevP, high) {
+// plane: z of the contact point. volley (at the net): met before the bounce at
+// the plane, or further back where a loopy ball has come down to volley height;
+// a short ball that bounces first is met at the plane (a half volley).
+function crossed(b, prevP, high, plane = TUNE.hitZ, volley = false) {
   if (high) return b.bounces === 0 && b.v[1] < 0 && prevP[1] >= TUNE.smashHeight && b.p[1] < TUNE.smashHeight;
-  return b.bounces >= 1 && prevP[2] < TUNE.hitZ && b.p[2] >= TUNE.hitZ;
+  const through = prevP[2] < plane && b.p[2] >= plane;
+  if (!volley || b.bounces >= 1) return b.bounces >= 1 && through;
+  const H = TUNE.volleyHigh;
+  return b.p[2] >= plane && b.p[1] <= H && (prevP[2] < plane || prevP[1] > H);
 }
 
-function predictCross(from, v, spin, high) {
+function predictCross(from, v, spin, high, plane, volley, bounces = 0) {
   const sim = newBall(from, v, spin);
+  sim.bounces = bounces;
   for (let i = 0; i < 2400; i++) {
     const prevP = [...sim.p];
     step(sim, 1 / 240);
-    if (crossed(sim, prevP, high)) return { t: sim.t, p: [...sim.p] };
+    if (crossed(sim, prevP, high, plane, volley)) return { t: sim.t, p: [...sim.p] };
     if (sim.done || sim.hitNet) return null;
   }
   return null;
@@ -329,22 +414,26 @@ function onSwing(s) {
   if (rally?.kind === 'serve') { if (serveSwingCounts(s)) { showSwing(s); serveSwing(s); } return; }
   if (!rally || rally.phase !== 'incoming' || rally.hit) return;
   showSwing(s);
+  // A volley: met at the net before the ball bounces (an overhead stays a smash).
+  const volley = rally.volley && s.type !== 'smash' && (rally.actualCross ? rally.actualCross.bounces : ball.bounces) === 0;
+  const stroke = volley ? `${s.type} volley` : s.type;
+  $('h-type').textContent = stroke;
   const crossAt = rally.actualCross?.t ?? rally.crossAt;
   const dt = s.t - crossAt;              // + late, - early
   if (Math.abs(dt) > TUNE.timingWindow) {
     $('h-timing').textContent = dt < 0 ? `${(-dt * 1000).toFixed(0)} ms early, missed` : `${(dt * 1000).toFixed(0)} ms late, missed`;
-    info.show(swingCard(s, s.type, dt));
+    info.show(swingCard(s, stroke, dt));
     return;
   }
   // The racket has to be where the ball is: strings centre (as drawn) within
   // TUNE.reach of the ball at contact. A smash swung at a low backhand misses.
-  if (racketMisses(s, (rally.actualCross || { p: ball.p }).p, false, dt)) return;
-  hitBall(s, dt);
+  if (racketMisses(s, (rally.actualCross || { p: ball.p }).p, stroke, dt)) return;
+  hitBall(s, dt, volley);
 }
 
 // True (and says why on the panel) when the racket strings, as drawn, are more
 // than TUNE.reach from the ball at contact.
-function racketMisses(s, bp, serve = false, dt = null) {
+function racketMisses(s, bp, stroke = s.type, dt = null) {
   if (s.shaft && s.hasOrientation) {
     const head = racketHead(new THREE.Vector3().fromArray(s.shaft), new THREE.Vector3());
     const off = new THREE.Vector3(bp[0], bp[1], bp[2]).sub(head);   // from racket to ball
@@ -356,26 +445,29 @@ function racketMisses(s, bp, serve = false, dt = null) {
       if (Math.abs(off.z) > 0.25) parts.push(`${Math.abs(off.z).toFixed(1)} m ${off.z > 0 ? 'in front of' : 'behind'} the ball`);
       $('h-timing').textContent = `racket missed${parts.length ? ': ' + parts.join(', ') : ''}`;
       debug.lastMiss = { off: off.toArray(), dist: off.length() };
-      info.show(swingCard(s, serve ? 'serve' : s.type, dt));
+      info.show(swingCard(s, stroke, dt));
       return true;
     }
   }
   return false;
 }
 
-function hitBall(s, dt) {
+function hitBall(s, dt, volley = false) {
   rally.hit = true;
   const handSign = handed === 'right' ? 1 : -1;
   const smash = s.type === 'smash';
   const fhSign = s.type === 'backhand' ? -1 : 1;
+  // A volley is a short punch: less of its pace comes from the swing, some from the incoming ball.
   const speed = smash ? THREE.MathUtils.clamp(TUNE.smashBase + (s.speed - 7) * TUNE.smashPerRad, 12, 50)
+    : volley ? THREE.MathUtils.clamp(TUNE.volleyBase + (s.speed - 7) * TUNE.volleyPerRad + Math.hypot(...ball.v) * TUNE.volleyPace, 8, 32)
     : THREE.MathUtils.clamp(TUNE.driveBase + (s.speed - 7) * TUNE.drivePerRad, 8, 45);
+  const dist = smash ? TUNE.smashDist : volley ? TUNE.volleyDist : TUNE.targetDist;
   // Early contact pulls the ball (a right-hander's forehand goes left), late pushes it.
   const timingDeg = -dt * TUNE.timingAim * fhSign * handSign;
   const faceDeg = s.hasOrientation ? s.faceYaw * TUNE.faceAim : 0;
   // A neutral swing aims back into the court: from a wide contact point, towards the middle.
   const fromX = (rally.actualCross ? rally.actualCross.p : ball.p)[0];
-  const centreDeg = Math.atan2(fromX * (1 - TUNE.aimKeep), smash ? TUNE.smashDist : TUNE.targetDist) * 180 / Math.PI;
+  const centreDeg = Math.atan2(fromX * (1 - TUNE.aimKeep), dist) * 180 / Math.PI;
   const heading = THREE.MathUtils.clamp(timingDeg + faceDeg + centreDeg, -TUNE.maxAim, TUNE.maxAim);
   const from = rally.actualCross ? rally.actualCross.p : [...ball.p];
   from[1] = Math.max(from[1], 0.3);
@@ -390,12 +482,13 @@ function hitBall(s, dt) {
     const open = Math.max(0, tilt - 3), closed = Math.max(0, -tilt - 3);
     spinPath = path * TUNE.pathSpin;
     spinFace = closed * TUNE.closedTopspin - open * TUNE.openBackspin;
-    topspin = THREE.MathUtils.clamp(TUNE.topspinBase + spinPath + spinFace, -180, 480);
+    topspin = volley ? THREE.MathUtils.clamp(TUNE.volleySpin + spinPath * 0.4 + spinFace, -180, 150)
+      : THREE.MathUtils.clamp(TUNE.topspinBase + spinPath + spinFace, -180, 480);
   }
   const spinOf = (dir) => spinFor(dir, topspin);
   let shotSpeed = speed;
   const netFrom = (e) => { const r = predictBounce(from, velocity(heading, e, speed), spinOf(velocity(heading, e, 1))); return r && r.net; };
-  let neutral = solveElevation(from, heading, speed, spinOf, smash ? TUNE.smashDist : TUNE.targetDist, -35, 40);
+  let neutral = solveElevation(from, heading, speed, spinOf, dist, -35, 40);
   // A neutral swing always clears the net (e.g. a smash close to the net aims a little longer).
   for (let k = 0; k < 40 && netFrom(neutral); k++) neutral += 0.5;
   let elev = neutral, faceHeight = 0, pathHeight = 0, closedPenalty = 0;
@@ -428,15 +521,16 @@ function hitBall(s, dt) {
   const v = velocity(heading, elev, shotSpeed);
   ball = newBall(from, v, spinOf(v.map((x) => x / shotSpeed)));
   rally.phase = 'outgoing';
-  rally.shot = { type: s.type, high, speed: shotSpeed, heading, elev, neutral, topspin, dt };
-  info.show(swingCard(s, s.type, dt));
+  const stroke = volley ? `${s.type} volley` : s.type;
+  rally.shot = { type: s.type, volley, high, speed: shotSpeed, heading, elev, neutral, topspin, dt };
+  info.show(swingCard(s, stroke, dt));
   rally.from = from.map((v) => +v.toFixed(2));
   session.hits++;
   updateSession();
   phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
   $('h-timing').textContent = Math.abs(dt) < 0.03 ? 'perfect' : dt < 0 ? `${(-dt * 1000).toFixed(0)} ms early` : `${(dt * 1000).toFixed(0)} ms late`;
   $('h-ball').textContent = `${(shotSpeed * 3.6).toFixed(0)} km/h`;
-  if (high) $('h-type').textContent = `${s.type}, high ball`;
+  $('h-type').textContent = high ? `${stroke}, high ball` : stroke;
   const rpm = Math.abs(topspin * 9.55).toFixed(0);
   $('h-spin').textContent = topspin > 300 ? `heavy topspin ${rpm} rpm` : topspin > 60 ? `topspin ${rpm} rpm` : topspin < -40 ? `slice ${rpm} rpm` : 'flat';
 }
@@ -586,7 +680,9 @@ function cpuReturn(now) {
   // Mix of shots: topspin, flat or slice.
   const k = Math.random(), m = TUNE.machine[level];
   const spin = k < 0.5 ? m.spin * 1.4 + 40 : k < 0.75 ? 20 : -rand(80, 160);
-  feedBall(now, { from: [...ball.p], target, spin });
+  // You at the net: it tries to drive the ball past you, low and wide (a miss stays a miss).
+  const pass = atNet && target[1] > 0 && target[1] <= COURT.halfLength && Math.abs(target[0]) <= COURT.singlesHalfWidth;
+  feedBall(now, pass ? { from: [...ball.p], ...volleyFeed(3.8), spin: spin * 0.5, speed: m.speed + 5 } : { from: [...ball.p], target, spin });
   rally.cpu = true;
   rally.cpuShot = k < 0.5 ? 'topspin' : k < 0.75 ? 'flat' : 'slice';
 }
@@ -594,6 +690,7 @@ function cpuReturn(now) {
 // or the computer's. The server and the side (deuce/ad) follow the score.
 function startPoint(now) {
   serveSide = matchServeSide(match);
+  if (atNet) setNet(false);           // every point starts from the baseline
   ball = null;
   if (server(match) === 0) rally = { kind: 'serve', phase: 'ready' };
   else rally = { kind: 'cpuserve', phase: 'cputoss', t: 0 };
@@ -732,7 +829,7 @@ const serveSwingCounts = (s) => rally.phase === 'toss' && !rally.hit && s.t - ra
 function serveSwing(s) {
   if (!serveSwingCounts(s)) return;
   const bp = tossBallAt(s.t);
-  if (racketMisses(s, bp, true)) return;
+  if (racketMisses(s, bp, 'serve')) return;
   rally.hit = true;
   session.balls++; session.hits++;
   updateSession();
@@ -814,7 +911,7 @@ let last = performance.now() / 1000;
 let acc = 0;
 const rq = new THREE.Quaternion();
 const shaftDir = new THREE.Vector3(), hand = new THREE.Vector3();
-let lookY = 0.6;
+let lookY = 0.6, camZ = TUNE.playerZ + 4.2;
 
 function update(now, dt) {
   if (ballMode === 'serve') serveUpdate(dt);
@@ -840,7 +937,7 @@ function update(now, dt) {
         finishRally(ev.includes('net') || ball.firstBounce[1] < 0 ? 'CPU NET' : 'CPU OUT', 'good');
         if (ball.firstBounce) showMarker(ball.firstBounce, false);
       } else if (rally.phase === 'incoming') {
-        if (!rally.actualCross && crossed(ball, prevP, rally.kind === 'high')) rally.actualCross = { t: now, p: [...ball.p] };
+        if (!rally.actualCross && crossed(ball, prevP, rally.kind === 'high', rally.plane, rally.volley)) rally.actualCross = { t: now, p: [...ball.p], bounces: ball.bounces };
         if (!rally.hit && now - (rally.actualCross?.t ?? rally.crossAt) > TUNE.timingWindow + 0.05) finishRally('MISS', 'bad');
         else if (ball.done) finishRally('MISS', 'bad');
       } else if (rally.phase === 'toss') {
@@ -866,7 +963,7 @@ function update(now, dt) {
   }
   // Player moves to the incoming ball, then back to the middle.
   const incoming = rally && rally.phase === 'incoming';
-  let tx = incoming ? rally.targetX : 0, tz = incoming ? rally.targetZ : TUNE.playerZ;
+  let tx = incoming ? rally.targetX : 0, tz = incoming ? rally.targetZ : standZ();
   if (playerServes() && ['ready', 'toss', 'done'].includes(rally?.phase)) { tx = serveSide * TUNE.serveX; tz = COURT.halfLength + 0.3; }
   else if (rally?.kind === 'cpuserve' && rally.phase === 'cputoss') { tx = serveSide * 2.3; tz = COURT.halfLength + 0.5; }
   const dx = tx - player.position.x, dz = tz - player.position.z, d = Math.hypot(dx, dz);
@@ -982,7 +1079,9 @@ function render() {
     const ballUp = ball ? Math.max(0, ball.p[1] - 3) * 0.35 : 0;
     lookY += (0.6 + ballUp - lookY) * 0.08;
     camera.fov = 55;
-    camera.position.set(player.position.x * 0.6 - side * 0.7, 2.7, Math.max(player.position.z, TUNE.playerZ - 2) + 4.2);
+    // Behind the baseline the camera holds still for short balls; at the net it follows you in.
+    camZ += ((atNet ? player.position.z : Math.max(player.position.z, TUNE.playerZ - 2)) + 4.2 - camZ) * 0.06;
+    camera.position.set(player.position.x * 0.6 - side * 0.7, 2.7, camZ);
     camera.lookAt(player.position.x * 0.3, lookY, -3);
   }
   camera.updateProjectionMatrix();

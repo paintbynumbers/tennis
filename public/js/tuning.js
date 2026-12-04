@@ -50,6 +50,15 @@ export function tuningSpec(T, S) {
       [T, 'sliceLobFrom', 'Face open for a slice lob (°)', 10, 70, 1, 'On a high-to-low swing, a face open beyond this lifts the ball (slice lob) instead of skimming it low.'],
       [T, 'sliceLobDepth', 'Slice lob height', 0, 2, 0.05, 'Degrees of launch angle per degree open beyond the slice lob setting.'],
     ]],
+    ['Volley', [
+      [T, 'netZ', 'Where you stand at the net (m)', 1.5, 6, 0.1, 'Distance from the net when you move in to volley.'],
+      [T, 'volleyDist', 'Volley length (m)', 6, 16, 0.5, 'Distance from contact to bounce for a neutral volley.'],
+      [T, 'volleyBase', 'Volley speed, slowest swing (m/s)', 5, 25, 0.5, 'Volley speed for a short punch just over the swing threshold.'],
+      [T, 'volleyPerRad', 'Volley speed per racket speed', 0, 2, 0.05, 'Extra m/s per rad/s of racket speed on a volley.'],
+      [T, 'volleyPace', 'Pace used from the incoming ball', 0, 0.8, 0.05, 'Share of the incoming ball speed a volley sends back.'],
+      [T, 'volleySpin', 'Spin of a neutral volley (rad/s)', -150, 100, 5, 'Negative = a little backspin, as on a punched volley.'],
+      [T, 'volleyHigh', 'Highest volley (m)', 1.2, 2.4, 0.05, 'A loopy ball is met where it has come down to this height; you step back to meet it.'],
+    ]],
     ['Smash', [
       [T, 'smashDist', 'Smash length (m)', 8, 20, 0.5, 'Distance from contact to bounce for a smash.'],
       [T, 'smashBase', 'Smash speed, slowest swing (m/s)', 10, 40, 0.5, 'Smash speed for a swing just over the threshold.'],
