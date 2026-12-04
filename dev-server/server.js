@@ -46,6 +46,7 @@ wss.on('connection', (ws, req) => {
   ws.on('message', (raw) => {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
+    if (m.t === 'ping') { send(ws, { t: 'pong' }); return; }
     if (!role) {
       if (!code && m.t === 'create') {
         do { myCode = makeCode(); } while (rooms.has(myCode));

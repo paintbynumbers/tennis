@@ -9,6 +9,8 @@
 //                                 <- {"t":"joined","name"} or {"t":"error","reason"}
 //   both:   {"t":"signal","data":"<string, max 1024 chars>"} forwarded to the other side
 //   relay -> host {"t":"peer","on":1} when the phone joins; {"t":"left"} when the other side closes.
+//   host:   {"t":"ping"} every PING_MS -> {"t":"pong"}. The relay frees a room whose host stopped pinging
+//           (laptop asleep, network gone without a close) once that network reaches its open-room limit.
 //
 // Signal payloads can exceed the relay's 1024 character limit (SDP), so each
 // payload is split into chunks "id|index|count|piece" and reassembled here.
@@ -16,6 +18,7 @@
 // Events: 'room' {code} (host), 'peer-joined', 'peer-left', 'signal' {data},
 //         'error' {reason}, 'open', 'close'.
 const CHUNK = 900;
+const PING_MS = 20000;
 
 export class Signaling extends EventTarget {
   constructor(baseUrl, role, code = null) {
@@ -45,6 +48,7 @@ export class Signaling extends EventTarget {
     ws.onmessage = (e) => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t === 'pong') return;
       if (m.t === 'created') { this.code = m.code; this.markReady(); this.emit('room', { code: m.code }); }
       else if (m.t === 'joined') { this.markReady(); }
       else if (m.t === 'peer') { this.emit('peer-joined'); }
@@ -53,6 +57,7 @@ export class Signaling extends EventTarget {
       else if (m.t === 'error') { this.lastError = m.reason; this.emit('error', { reason: m.reason }); }
     };
     ws.onclose = () => {
+      clearInterval(this.pinger);
       if (ws !== this.ws) return;
       this.ready = false;
       this.emit('close');
@@ -66,6 +71,13 @@ export class Signaling extends EventTarget {
 
   markReady() {
     this.ready = true;
+    clearInterval(this.pinger);
+    if (this.role === 'host') {
+      const ws = this.ws;
+      const ping = () => { if (ws.readyState === WebSocket.OPEN) ws.send('{"t":"ping"}'); };
+      ping();
+      this.pinger = setInterval(ping, PING_MS);
+    }
     this.retryMs = 1500;
     this.lastError = null;
     for (const m of this.queue.splice(0)) this.ws.send(m);
@@ -98,5 +110,5 @@ export class Signaling extends EventTarget {
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
-  close() { this.closed = true; this.ws.close(); }
+  close() { this.closed = true; clearInterval(this.pinger); this.ws.close(); }
 }
