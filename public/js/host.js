@@ -25,7 +25,7 @@ export function connectPhone({ qrEl, urlEl, onStatus = () => {}, onMotion = () =
     if (!stats.connected) onStatus('Scan the QR code with your phone', '');
   });
   const relayErrors = {
-    rooms: 'The relay already has 2 open game screens from your network. Close other game tabs; old ones expire after a while. Retrying…',
+    rooms: 'The relay already has 10 open game screens from your network (this game and the hockey game share it). Close other game tabs; screens that went quiet are freed automatically. Retrying…',
     rate: 'Too many new rooms in the last minute. Retrying shortly…',
   };
   let lastError = null;
