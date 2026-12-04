@@ -333,18 +333,18 @@ function onSwing(s) {
   const dt = s.t - crossAt;              // + late, - early
   if (Math.abs(dt) > TUNE.timingWindow) {
     $('h-timing').textContent = dt < 0 ? `${(-dt * 1000).toFixed(0)} ms early, missed` : `${(dt * 1000).toFixed(0)} ms late, missed`;
-    info.show(swingCard(s));
+    info.show(swingCard(s, s.type, dt));
     return;
   }
   // The racket has to be where the ball is: strings centre (as drawn) within
   // TUNE.reach of the ball at contact. A smash swung at a low backhand misses.
-  if (racketMisses(s, (rally.actualCross || { p: ball.p }).p)) return;
+  if (racketMisses(s, (rally.actualCross || { p: ball.p }).p, false, dt)) return;
   hitBall(s, dt);
 }
 
 // True (and says why on the panel) when the racket strings, as drawn, are more
 // than TUNE.reach from the ball at contact.
-function racketMisses(s, bp, serve = false) {
+function racketMisses(s, bp, serve = false, dt = null) {
   if (s.shaft && s.hasOrientation) {
     const head = racketHead(new THREE.Vector3().fromArray(s.shaft), new THREE.Vector3());
     const off = new THREE.Vector3(bp[0], bp[1], bp[2]).sub(head);   // from racket to ball
@@ -356,7 +356,7 @@ function racketMisses(s, bp, serve = false) {
       if (Math.abs(off.z) > 0.25) parts.push(`${Math.abs(off.z).toFixed(1)} m ${off.z > 0 ? 'in front of' : 'behind'} the ball`);
       $('h-timing').textContent = `racket missed${parts.length ? ': ' + parts.join(', ') : ''}`;
       debug.lastMiss = { off: off.toArray(), dist: off.length() };
-      info.show(swingCard(s, serve ? 'serve' : s.type));
+      info.show(swingCard(s, serve ? 'serve' : s.type, dt));
       return true;
     }
   }
@@ -429,7 +429,7 @@ function hitBall(s, dt) {
   ball = newBall(from, v, spinOf(v.map((x) => x / shotSpeed)));
   rally.phase = 'outgoing';
   rally.shot = { type: s.type, high, speed: shotSpeed, heading, elev, neutral, topspin, dt };
-  info.show(swingCard(s));
+  info.show(swingCard(s, s.type, dt));
   rally.from = from.map((v) => +v.toFixed(2));
   session.hits++;
   updateSession();
