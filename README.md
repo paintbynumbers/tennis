@@ -18,10 +18,10 @@ the server only relays the connection setup (SDP and ICE candidates).
   button opens a slider for every swing-to-ball setting (`public/js/tuning.js`), saved in
   the browser; "Copy settings" copies the changed values as JSON. The ball machine can
   send groundstrokes, high balls (to smash) or a mix.
-  **At the net:** flick the phone straight forward twice, quickly, to rush the net; pull it
-  straight back twice to return to the baseline (`FlickDetector` in `racket.js`: a flick is a
-  short jab along the forward direction with almost no rotation, so swings never count, and
-  flicks are ignored just after a swing). The ball is met before it bounces, a little in front of the body; a
+  **At the net:** jab the phone straight forward twice, quickly, to rush the net; two more jabs
+  go back to the baseline (`FlickDetector` in `racket.js`: a jab is a short push along the
+  racket's forward direction that turns the phone less than the smallest swing, so swings never
+  count; jabs are ignored just after a swing; the phone ticks on each jab that counts). The ball is met before it bounces, a little in front of the body; a
   loopy ball is met where it has come down to volley height (the player steps back for it), and
   a ball too deep to volley is played after the bounce from the baseline. A volley is a short
   punch: less pace from the swing, some from the incoming ball, a little backspin and a shorter

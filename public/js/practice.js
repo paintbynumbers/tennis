@@ -202,8 +202,10 @@ const pose = new RacketPose();
 let handed = store.get('tennis.hand', 'right');
 $('hand').value = handed;
 const detector = new SwingDetector(pose, (s) => { flicks.mute(s.detectedAt); onSwing(s); }, { handed });
-// Two quick flicks of the phone forward: rush the net. Two quick pulls back: back to the baseline.
-const flicks = new FlickDetector(pose, (dir) => { if ((dir > 0) !== atNet) { setNet(dir > 0); phone.send({ type: 'buzz', ms: 80 }); } });
+// Two quick jabs of the phone forward: rush the net; two more: back to the baseline.
+// The phone ticks on each jab that counts and buzzes when the player moves.
+const flicks = new FlickDetector(pose, () => { setNet(!atNet); phone.send({ type: 'buzz', ms: 120 }); },
+  {}, () => phone.send({ type: 'buzz', ms: 15 }));
 const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts, flicks.opts));
 
 function setStatus(text, state) {
@@ -213,7 +215,7 @@ function setStatus(text, state) {
 }
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
-  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); if (detector.state !== 'idle') flicks.mute(t / 1000); flicks.feed(s, t / 1000); watchToss(s, t); },
+  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); flicks.feed(s, t / 1000); watchToss(s, t); },
   onControl: (msg) => {
     if (msg.type === 'calibrate') calibrate();
   },
@@ -262,9 +264,9 @@ addEventListener('keydown', (e) => {
 const rand = (a, b) => a + Math.random() * (b - a);
 
 // ---------- At the net ----------
-// Two quick flicks of the phone forward (FlickDetector) move the player in
+// Two quick jabs of the phone forward (FlickDetector) move the player in
 // to volley: the ball is met before it bounces, a little in front of the body.
-// Two quick pulls back return them to the baseline. In a match every point
+// Two more jabs return them to the baseline. In a match every point
 // also starts from the baseline; in practice they stay at the net until pulled back.
 let atNet = false;
 const standZ = () => (atNet ? TUNE.netZ : TUNE.playerZ);

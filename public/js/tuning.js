@@ -92,8 +92,8 @@ export function tuningSpec(T, S, F) {
       [S, 'smashShaftUp', 'Racket up for a smash', 0, 1, 0.05, 'How far up the racket must point at contact to count as a smash (1 = straight up).'],
     ]],
     ...(F ? [['Net rush flick', [
-      [F, 'flickAccel', 'Flick strength (m/s²)', 4, 30, 0.5, 'How hard the phone must be jabbed forward (or pulled back) to count as a flick. Lower = easier, but easier to set off by accident.'],
-      [F, 'flickMaxRot', 'Most turning in a flick (rad/s)', 1, 10, 0.25, 'A flick must hardly turn the phone. Swings turn it fast, so they never count as flicks.'],
+      [F, 'flickAccel', 'Flick strength (m/s²)', 4, 30, 0.5, 'How hard the phone must be jabbed forward to count as a flick (a 10 cm jab in about a quarter second is about 15). Lower = easier, but easier to set off by accident.'],
+      [F, 'flickMaxRot', 'Most turning in a flick (rad/s)', 1, 10, 0.25, 'A flick may turn the phone a little. Keep it below the smallest swing (Swing detection) so swings never count as flicks.'],
       [F, 'flickGap', 'Time between the two flicks (s)', 0.3, 1.5, 0.05, 'The second flick must come within this time of the first.'],
       [F, 'flickQuiet', 'No flicks after a swing (s)', 0, 2, 0.05, 'Flicks are ignored for this long after a swing, so the follow-through never sends you to the net.'],
     ]]] : []),

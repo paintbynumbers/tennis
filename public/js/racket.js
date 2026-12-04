@@ -208,22 +208,24 @@ export class SwingDetector {
 
 
 export const FLICK_DEFAULTS = {
-  flickAccel: 12,     // m/s^2 forward (or backward) push of the phone that counts as a flick
-  flickMaxRot: 4,     // rad/s: the phone must hardly turn during a flick (a swing turns it fast)
+  flickAccel: 10,     // m/s^2 forward (or backward) push of the phone that counts as a flick
+  flickMaxRot: 6.5,   // rad/s: a flick may turn the phone a little, but less than the smallest swing (minPeak 7)
   flickGap: 0.7,      // s: the second flick must follow the first within this time
   flickBrake: 0.3,    // s: a push the other way this soon after a flick is just the hand stopping it
   flickQuiet: 0.6,    // s after a swing during which flicks are ignored
 };
 
-// Net rush gesture: two quick flicks of the phone straight forward (towards the
-// screen) send the player to the net; two quick pulls straight back send them
-// back to the baseline. A flick is a short jab along the racket's forward
-// direction with almost no rotation, so it can't be a swing and a swing can't
-// be a flick (swings rotate the phone fast). Feed times in seconds.
+// Net rush gesture: two quick jabs of the phone along the racket's forward
+// direction (towards the screen), the same way both times. The game toggles:
+// at the baseline it rushes the net, at the net it goes back. The direction is
+// reported (+1 forward, -1 back) but not relied on, since some phones report
+// acceleration with the opposite sign. A jab turns the phone far less than a
+// swing, so it can't be a swing and a swing can't be a jab. Feed times in seconds.
 export class FlickDetector {
-  constructor(pose, onFlick, opts = {}) {
+  constructor(pose, onFlick, opts = {}, onJab = null) {
     this.pose = pose;
     this.onFlick = onFlick;     // onFlick(+1) = forward twice, onFlick(-1) = back twice
+    this.onJab = onJab;         // each single jab that counts (feedback while learning the gesture)
     this.opts = { ...FLICK_DEFAULTS, ...opts };
     this.a = new THREE.Vector3();
     this.armed = true;
@@ -259,6 +261,7 @@ export class FlickDetector {
       return dir;
     }
     this.last = { dir, t };
+    this.onJab?.(dir);
     return null;
   }
 }
