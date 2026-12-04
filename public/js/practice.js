@@ -15,6 +15,7 @@ const store = {
 
 // ---------- Tuning ----------
 const TUNE = {
+  infoShow: 6,            // s the shot info card stays on screen
   playerZ: 12.4,          // player stands just behind the baseline
   hitZ: 11.8,             // contact plane, a little in front of the body
   sideFore: 1.05,         // forehand: ball passes this far to the side of the body
@@ -232,7 +233,7 @@ const session = { balls: 0, hits: 0, in: 0, streak: 0 };
 window.__stats = phone.stats;
 const debug = window.__practice = { shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
 
-const info = createShotInfo($('info'), { store, button: $('infobtn') });
+const info = createShotInfo($('info'), { store, button: $('infobtn'), showFor: () => TUNE.infoShow });
 debug.info = info;
 $('pause').onclick = () => togglePause();
 function togglePause() { paused = !paused; $('pause').firstChild.textContent = paused ? 'Resume ' : 'Pause '; }

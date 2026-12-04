@@ -26,7 +26,7 @@ export function swingCard(s, stroke = s.type) {
   ];
 }
 
-export function createShotInfo(el, { store, button }) {
+export function createShotInfo(el, { store, button, showFor = () => 6 }) {
   let on = store.get('tennis.info', 'on') !== 'off';
   let timer = 0;
   const label = () => { if (button) button.firstChild.textContent = `Info: ${on ? 'on' : 'off'} `; };
@@ -45,7 +45,7 @@ export function createShotInfo(el, { store, button }) {
       const menu = document.getElementById('controls');
       if (menu) el.style.bottom = `${innerHeight - menu.getBoundingClientRect().top + 10}px`;
       el.classList.add('show');
-      timer = setTimeout(() => el.classList.remove('show'), 3000);
+      timer = setTimeout(() => el.classList.remove('show'), showFor() * 1000);
     },
     clear: hide,
   };
