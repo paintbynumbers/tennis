@@ -18,17 +18,19 @@ the server only relays the connection setup (SDP and ICE candidates).
   button opens a slider for every swing-to-ball setting (`public/js/tuning.js`), saved in
   the browser; "Copy settings" copies the changed values as JSON. The ball machine can
   send groundstrokes, high balls (to smash) or a mix.
-  **At the net:** flick the phone straight forward twice, quickly, to rush the net; pull it
-  straight back twice to return to the baseline (`FlickDetector` in `racket.js`: a flick is a
-  short jab along the forward direction with almost no rotation, so swings never count, and
-  flicks are ignored just after a swing). The ball is met before it bounces, a little in front of the body; a
+  **At the net:** hold the racket upright (elbow half bent, face to the side), then quickly
+  straighten the elbow, bend it and straighten it again: the player rushes the net. The same
+  again goes back to the baseline (`NetGesture` in `racket.js`, from the racket's tilt alone:
+  three quick tips of at least 25°, forward, back, forward, starting upright, within 1.5 s).
+  A swing that starts with the racket upright is taken as part of the gesture, not a stroke;
+  the gesture is ignored just after a stroke; the phone ticks on each move that counts. The ball is met before it bounces, a little in front of the body; a
   loopy ball is met where it has come down to volley height (the player steps back for it), and
   a ball too deep to volley is played after the bounce from the baseline. A volley is a short
   punch: less pace from the swing, some from the incoming ball, a little backspin and a shorter
   length. The info card says "Forehand volley" or "Backhand volley". At the net the machine
   feeds flatter balls through waist height, and in a match the computer tries to pass you low
   and wide. In a match every point starts from the baseline again. Flick strength and timing
-  are in Tuning ("Net rush flick").
+  are in Tuning ("Net rush gesture").
 - `public/js/racket.js`: racket pose from the phone's orientation angles, calibration,
   and the swing detector: forehand or backhand from which way the racket shaft turns
   during the swing, smash when the racket points up at contact. The gyroscope's rotation

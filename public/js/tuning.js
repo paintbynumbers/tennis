@@ -91,11 +91,12 @@ export function tuningSpec(T, S, F) {
       [S, 'minForward', 'Forward share of a swing', -1, 1, 0.05, 'How much of the racket head\'s path must go towards the net. Keeps take-backs and moving the racket across to the other side from counting as swings (-1 = off).'],
       [S, 'smashShaftUp', 'Racket up for a smash', 0, 1, 0.05, 'How far up the racket must point at contact to count as a smash (1 = straight up).'],
     ]],
-    ...(F ? [['Net rush flick', [
-      [F, 'flickAccel', 'Flick strength (m/s²)', 4, 30, 0.5, 'How hard the phone must be jabbed forward (or pulled back) to count as a flick. Lower = easier, but easier to set off by accident.'],
-      [F, 'flickMaxRot', 'Most turning in a flick (rad/s)', 1, 10, 0.25, 'A flick must hardly turn the phone. Swings turn it fast, so they never count as flicks.'],
-      [F, 'flickGap', 'Time between the two flicks (s)', 0.3, 1.5, 0.05, 'The second flick must come within this time of the first.'],
-      [F, 'flickQuiet', 'No flicks after a swing (s)', 0, 2, 0.05, 'Flicks are ignored for this long after a swing, so the follow-through never sends you to the net.'],
+    ...(F ? [['Net rush gesture', [
+      [F, 'netUpFrom', 'Racket upright from (°)', 20, 85, 1, 'The gesture starts with the racket pointing at least this far up (90 = straight up). Swings that start this upright are not strokes.'],
+      [F, 'netAmp', 'Tip of each move (°)', 10, 60, 1, 'How far each elbow extension tips the racket forward, and each flexion brings it back. Lower = easier, but easier to set off by accident.'],
+      [F, 'netMoveTime', 'Longest move (s)', 0.1, 0.8, 0.05, 'Each move must be at least this quick.'],
+      [F, 'netWindow', 'Whole gesture within (s)', 0.5, 3, 0.1, 'Extension, flexion and extension must all happen within this time.'],
+      [F, 'netQuiet', 'No gesture after a swing (s)', 0, 2, 0.05, 'The gesture is ignored for this long after a stroke.'],
     ]]] : []),
   ];
 }

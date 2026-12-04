@@ -113,7 +113,7 @@ export class SwingDetector {
     if (this.state === 'idle') {
       if (speed >= o.startSpeed && t - this.quietSince >= 0) {
         this.state = 'active';
-        this.s = { start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, fwd: 0, pathW: 0, n: 0, q: new THREE.Quaternion(), hv: new THREE.Vector3() };
+        this.s = { startUp: this.shNow.y, start: t, peak: 0, tPeak: t, turn: 0, lastHeading: this.heading(), lift: 0, fwd: 0, pathW: 0, n: 0, q: new THREE.Quaternion(), hv: new THREE.Vector3() };
       } else return null;
     }
 
@@ -198,7 +198,7 @@ export class SwingDetector {
       // lift = upward swing path in tens of degrees (2.5 = a 25° low-to-high path).
       // Sideways direction of the racket head at contact: + moving right, - moving left.
       pathSideDeg: s.hv.lengthSq() > 1e-12 ? Math.asin(Math.max(-1, Math.min(1, s.hv.x / s.hv.length()))) / D2R : 0,
-      faceTilt, faceYaw, pathDeg, lift: pathDeg / 10, shaft: shaft.toArray(), shaftUp: shaft.y, turnDeg: s.turn / D2R,
+      faceTilt, faceYaw, pathDeg, lift: pathDeg / 10, shaft: shaft.toArray(), shaftUp: shaft.y, startUp: s.startUp, turnDeg: s.turn / D2R,
       hasOrientation: this.pose.hasOrientation,
     };
     this.onSwing?.(swing);
@@ -207,58 +207,64 @@ export class SwingDetector {
 }
 
 
-export const FLICK_DEFAULTS = {
-  flickAccel: 12,     // m/s^2 forward (or backward) push of the phone that counts as a flick
-  flickMaxRot: 4,     // rad/s: the phone must hardly turn during a flick (a swing turns it fast)
-  flickGap: 0.7,      // s: the second flick must follow the first within this time
-  flickBrake: 0.3,    // s: a push the other way this soon after a flick is just the hand stopping it
-  flickQuiet: 0.6,    // s after a swing during which flicks are ignored
+export const NET_GESTURE_DEFAULTS = {
+  netUpFrom: 55,      // degrees: the racket must start pointing at least this far up (phone upright)
+  netAmp: 25,         // degrees each move must tip the racket forward or back
+  netMoveTime: 0.35,  // s: each move must take no longer than this (quick, not a slow drift)
+  netWindow: 1.5,     // s for the whole extension - flexion - extension
+  netQuiet: 0.6,      // s after a swing during which the gesture is ignored
 };
 
-// Net rush gesture: two quick flicks of the phone straight forward (towards the
-// screen) send the player to the net; two quick pulls straight back send them
-// back to the baseline. A flick is a short jab along the racket's forward
-// direction with almost no rotation, so it can't be a swing and a swing can't
-// be a flick (swings rotate the phone fast). Feed times in seconds.
-export class FlickDetector {
-  constructor(pose, onFlick, opts = {}) {
+// Net rush gesture, from the racket's tilt alone (the orientation angles):
+// racket held upright in front (elbow half bent, face to the side), then a
+// quick elbow extension (racket tips forward), a quick flexion (back up) and a
+// quick extension again. The game toggles: at the baseline it rushes the net,
+// at the net it goes back. Feed times in seconds.
+export class NetGesture {
+  constructor(pose, onGesture, opts = {}, onMove = null) {
     this.pose = pose;
-    this.onFlick = onFlick;     // onFlick(+1) = forward twice, onFlick(-1) = back twice
-    this.opts = { ...FLICK_DEFAULTS, ...opts };
-    this.a = new THREE.Vector3();
-    this.armed = true;
-    this.last = null;           // { dir, t } of the last flick
-    this.rotT = -Infinity;      // last time the phone was turning fast
-    this.busyUntil = -Infinity; // e.g. a swing: ignore flicks until then
+    this.onGesture = onGesture;
+    this.onMove = onMove;       // each move of the pattern that counts (feedback while learning it)
+    this.opts = { ...NET_GESTURE_DEFAULTS, ...opts };
+    this.q = new THREE.Quaternion();
+    this.v = new THREE.Vector3();
+    this.reset(null, 0);
+    this.busyUntil = -Infinity;
   }
 
-  // Call when a swing is detected (or anything else that should mute flicks for a moment).
-  mute(t) { this.busyUntil = Math.max(this.busyUntil, t + this.opts.flickQuiet); }
+  reset(e, t) { this.steps = []; this.want = 'down'; this.ext = e == null ? null : { e, t }; }
+
+  // Call when a swing is detected: the gesture is ignored for a moment.
+  mute(t) { this.busyUntil = Math.max(this.busyUntil, t + this.opts.netQuiet); this.reset(null, t); }
+
+  // Racket elevation in degrees: 90 = pointing straight up, 0 = level.
+  elevation() { return Math.asin(Math.max(-1, Math.min(1, this.v.set(0, 1, 0).applyQuaternion(this.pose.quaternion(this.q)).y))) / D2R; }
 
   feed(sample, t) {
     const o = this.opts;
-    // Without gravity-free acceleration, the one with gravity does: gravity is vertical, the flick horizontal.
-    const acc = sample.acc.every(Number.isFinite) ? sample.acc : sample.accG;
-    if (!this.pose.hasOrientation || !acc?.every(Number.isFinite)) return null;
-    if (sample.rot.every(Number.isFinite) && Math.hypot(...sample.rot) * D2R > o.flickMaxRot) this.rotT = t;
-    const fwd = -this.pose.toWorld(acc, this.a).z;           // + towards the net
-    const mag = Math.abs(fwd);
-    if (!this.armed) {
-      if (mag < o.flickAccel * 0.4) this.armed = true;
-      return null;
+    if (!this.pose.hasOrientation || t < this.busyUntil) return false;
+    const e = this.elevation();
+    if (!this.ext) { this.ext = { e, t }; return false; }
+    if (this.steps.length && t - this.steps[0] > o.netWindow) this.reset(e, t);
+    const down = this.want === 'down';
+    // Follow the highest point (before tipping forward) or the lowest (before coming back up).
+    // Holding still near it (within 3°, sensor jitter) keeps its time current, so a
+    // quick move after a pause still counts as quick.
+    if (down ? e > this.ext.e : e < this.ext.e) { this.ext = { e, t }; return false; }
+    if (Math.abs(e - this.ext.e) < 3) { this.ext.t = t; return false; }
+    if ((down ? this.ext.e - e : e - this.ext.e) < o.netAmp) return false;
+    const quick = t - this.ext.t <= o.netMoveTime;
+    const startsUp = this.steps.length > 0 || this.ext.e >= o.netUpFrom;
+    if (!quick || !startsUp) { this.reset(e, t); return false; }
+    this.steps.push(t);
+    this.want = down ? 'up' : 'down';
+    this.ext = { e, t };
+    if (this.steps.length === 3) {             // extension, flexion, extension
+      this.reset(e, t);
+      this.onGesture?.();
+      return true;
     }
-    if (mag < o.flickAccel) return null;
-    this.armed = false;
-    if (t - this.rotT < 0.15 || t < this.busyUntil) { this.last = null; return null; }
-    const dir = Math.sign(fwd);
-    const prev = this.last;
-    if (prev && dir !== prev.dir && t - prev.t < o.flickBrake) return null;   // stopping the last flick
-    if (prev && dir === prev.dir && t - prev.t <= o.flickGap) {
-      this.last = null;
-      this.onFlick?.(dir);
-      return dir;
-    }
-    this.last = { dir, t };
-    return null;
+    this.onMove?.(this.steps.length);
+    return false;
   }
 }

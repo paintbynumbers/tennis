@@ -1,7 +1,7 @@
 // Step 2 practice court: a ball machine feeds balls, the phone is the racket.
 import * as THREE from '../vendor/three.module.min.js';
 import { connectPhone } from './host.js';
-import { RacketPose, SwingDetector, FlickDetector } from './racket.js';
+import { RacketPose, SwingDetector, NetGesture } from './racket.js';
 import { tuningSpec, setupTuning } from './tuning.js';
 import { newMatch, addPoint, pointCall, server, serveSide as matchServeSide } from './score.js';
 import { createShotInfo, swingCard } from './shotinfo.js';
@@ -201,10 +201,18 @@ resize();
 const pose = new RacketPose();
 let handed = store.get('tennis.hand', 'right');
 $('hand').value = handed;
-const detector = new SwingDetector(pose, (s) => { flicks.mute(s.detectedAt); onSwing(s); }, { handed });
-// Two quick flicks of the phone forward: rush the net. Two quick pulls back: back to the baseline.
-const flicks = new FlickDetector(pose, (dir) => { if ((dir > 0) !== atNet) { setNet(dir > 0); phone.send({ type: 'buzz', ms: 80 }); } });
-const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts, flicks.opts));
+const detector = new SwingDetector(pose, (s) => {
+  // A swing that starts with the racket upright is the net rush gesture's
+  // elbow extension, not a stroke: overheads and serves start with the racket behind the head.
+  if (s.startUp >= Math.sin(netGesture.opts.netUpFrom * Math.PI / 180)) { s.gesture = true; debug.swings.push(s); return; }
+  netGesture.mute(s.detectedAt);
+  onSwing(s);
+}, { handed });
+// Racket upright, then elbow extension - flexion - extension: rush the net (again: back to the baseline).
+// The phone ticks on each move that counts and buzzes when the player moves.
+const netGesture = new NetGesture(pose, () => { setNet(!atNet); phone.send({ type: 'buzz', ms: 120 }); },
+  {}, () => phone.send({ type: 'buzz', ms: 15 }));
+const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts, netGesture.opts));
 
 function setStatus(text, state) {
   $('status').textContent = text;
@@ -213,7 +221,7 @@ function setStatus(text, state) {
 }
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
-  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); if (detector.state !== 'idle') flicks.mute(t / 1000); flicks.feed(s, t / 1000); watchToss(s, t); },
+  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); netGesture.feed(s, t / 1000); watchToss(s, t); },
   onControl: (msg) => {
     if (msg.type === 'calibrate') calibrate();
   },
@@ -244,7 +252,7 @@ let rally = null;           // { phase: 'incoming'|'outgoing', ... }
 let nextFeed = 1.5;         // seconds until the machine fires
 const session = { balls: 0, hits: 0, in: 0, streak: 0 };
 window.__stats = phone.stats;
-const debug = window.__practice = { setNet: (on) => setNet(on), flicks: () => flicks, get atNet() { return atNet; }, shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
+const debug = window.__practice = { setNet: (on) => setNet(on), netGesture: () => netGesture, get atNet() { return atNet; }, shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
 
 const info = createShotInfo($('info'), { store, button: $('infobtn'), showFor: () => TUNE.infoShow });
 debug.info = info;
@@ -262,9 +270,9 @@ addEventListener('keydown', (e) => {
 const rand = (a, b) => a + Math.random() * (b - a);
 
 // ---------- At the net ----------
-// Two quick flicks of the phone forward (FlickDetector) move the player in
-// to volley: the ball is met before it bounces, a little in front of the body.
-// Two quick pulls back return them to the baseline. In a match every point
+// The net rush gesture (NetGesture: racket upright, elbow extension - flexion -
+// extension) moves the player in to volley: the ball is met before it bounces, a little in front of the body.
+// The same gesture again returns them to the baseline. In a match every point
 // also starts from the baseline; in practice they stay at the net until pulled back.
 let atNet = false;
 const standZ = () => (atNet ? TUNE.netZ : TUNE.playerZ);
@@ -592,20 +600,25 @@ function flash(text, cls) {
   flashTimer = setTimeout(() => { el.className = ''; }, 1100);
 }
 
-// Test hook: two quick flicks of the phone forward (dir 1) or back (-1), as phone samples (60 per second).
-debug.flick = (dir = 1, strength = 25) => {
-  const back = pose.quaternion(new THREE.Quaternion()).invert();
-  let t = performance.now() / 1000 + 1000, fired = null;
-  const feed = (a) => {
-    const acc = new THREE.Vector3(0, 0, -dir * a).applyQuaternion(back).toArray();
-    const r = flicks.feed({ acc, rot: [0, 0, 0], orient: [0, 0, 0] }, t);
-    if (r) fired = r;
+// Test hook: the net rush gesture as orientation samples (60 per second): racket
+// upright with the face to the side, then tipped forward, back up and forward again.
+debug.netGesture = (amp = 45, moveTime = 0.15) => {
+  const keep = pose.qEarth.clone(), keepMap = pose.qMap.clone();
+  pose.qMap.identity();
+  // World: shaft (y) up, face (z) to the side; tipping forward turns it about x.
+  const upright = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  const at = (deg) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -deg * Math.PI / 180).multiply(upright);
+  let t = performance.now() / 1000 + 2000, fired = false;
+  const feed = (deg) => {
+    pose.qEarth.copy(at(deg));   // with qMap = identity this is the world pose
+    if (netGesture.feed({ acc: [0, 0, 0], rot: [0, 0, 0], orient: [0, 0, 0] }, t)) fired = true;
     t += 1 / 60;
   };
-  for (let k = 0; k < 2; k++) {
-    for (let i = 0; i < 12; i++) feed(strength * Math.sin(2 * Math.PI * i / 12));   // jab, then the hand stops it
-    for (let i = 0; i < 6; i++) feed(0);
-  }
+  const n = Math.round(moveTime * 60);
+  for (let i = 0; i < 20; i++) feed(10);
+  for (const [a, b] of [[10, 10 + amp], [10 + amp, 10], [10, 10 + amp]]) for (let i = 1; i <= n; i++) feed(a + (b - a) * i / n);
+  for (let i = 0; i < 20; i++) feed(10 + amp);
+  pose.qEarth.copy(keep); pose.qMap.copy(keepMap);
   return fired;
 };
 
