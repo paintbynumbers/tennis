@@ -206,3 +206,59 @@ export class SwingDetector {
   }
 }
 
+
+export const FLICK_DEFAULTS = {
+  flickAccel: 12,     // m/s^2 forward (or backward) push of the phone that counts as a flick
+  flickMaxRot: 4,     // rad/s: the phone must hardly turn during a flick (a swing turns it fast)
+  flickGap: 0.7,      // s: the second flick must follow the first within this time
+  flickBrake: 0.3,    // s: a push the other way this soon after a flick is just the hand stopping it
+  flickQuiet: 0.6,    // s after a swing during which flicks are ignored
+};
+
+// Net rush gesture: two quick flicks of the phone straight forward (towards the
+// screen) send the player to the net; two quick pulls straight back send them
+// back to the baseline. A flick is a short jab along the racket's forward
+// direction with almost no rotation, so it can't be a swing and a swing can't
+// be a flick (swings rotate the phone fast). Feed times in seconds.
+export class FlickDetector {
+  constructor(pose, onFlick, opts = {}) {
+    this.pose = pose;
+    this.onFlick = onFlick;     // onFlick(+1) = forward twice, onFlick(-1) = back twice
+    this.opts = { ...FLICK_DEFAULTS, ...opts };
+    this.a = new THREE.Vector3();
+    this.armed = true;
+    this.last = null;           // { dir, t } of the last flick
+    this.rotT = -Infinity;      // last time the phone was turning fast
+    this.busyUntil = -Infinity; // e.g. a swing: ignore flicks until then
+  }
+
+  // Call when a swing is detected (or anything else that should mute flicks for a moment).
+  mute(t) { this.busyUntil = Math.max(this.busyUntil, t + this.opts.flickQuiet); }
+
+  feed(sample, t) {
+    const o = this.opts;
+    // Without gravity-free acceleration, the one with gravity does: gravity is vertical, the flick horizontal.
+    const acc = sample.acc.every(Number.isFinite) ? sample.acc : sample.accG;
+    if (!this.pose.hasOrientation || !acc?.every(Number.isFinite)) return null;
+    if (sample.rot.every(Number.isFinite) && Math.hypot(...sample.rot) * D2R > o.flickMaxRot) this.rotT = t;
+    const fwd = -this.pose.toWorld(acc, this.a).z;           // + towards the net
+    const mag = Math.abs(fwd);
+    if (!this.armed) {
+      if (mag < o.flickAccel * 0.4) this.armed = true;
+      return null;
+    }
+    if (mag < o.flickAccel) return null;
+    this.armed = false;
+    if (t - this.rotT < 0.15 || t < this.busyUntil) { this.last = null; return null; }
+    const dir = Math.sign(fwd);
+    const prev = this.last;
+    if (prev && dir !== prev.dir && t - prev.t < o.flickBrake) return null;   // stopping the last flick
+    if (prev && dir === prev.dir && t - prev.t <= o.flickGap) {
+      this.last = null;
+      this.onFlick?.(dir);
+      return dir;
+    }
+    this.last = { dir, t };
+    return null;
+  }
+}

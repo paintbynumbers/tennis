@@ -2,7 +2,7 @@
 // angles, gyro rates, gravity) is generated from a known racket motion.
 import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three.module.min.js';
-import { RacketPose, SwingDetector } from '../public/js/racket.js';
+import { RacketPose, SwingDetector, FlickDetector } from '../public/js/racket.js';
 
 const R2D = 180 / Math.PI;
 const HZ = 60;
@@ -99,6 +99,58 @@ for (const roll of [20, -20]) {
 // Overhead: racket turns about the sideways axis from behind the head, over the top, forwards.
 const smash = run({ axis: [1, 0, 0], a0: 200, a1: 20 });
 assert.equal(types(smash), 'smash,smash', `overhead swing is a smash (shaft up ${smash.map((s) => s.shaftUp.toFixed(2))})`);
+
+// Net rush: two quick jabs of the phone straight forward (or back), hardly turning it.
+// jabs: [{ dir, at, rot }] where at = start time (s), rot = rotation rate during the jab (rad/s).
+function flicks(jabs, { strength = 20, swingAt = null } = {}) {
+  const pose = new RacketPose();
+  const got = [];
+  const det = new FlickDetector(pose, (d) => got.push(d));
+  const q0 = ready('A');
+  let t = 0;
+  const end = Math.max(...jabs.map((j) => j.at)) + 1;
+  for (; t < end; t += 1 / HZ) {
+    let a = 0, rot = 0;
+    for (const j of jabs) {
+      const f = (t - j.at) / 0.2;                               // 0.2 s: push, then the hand stops it
+      if (f >= 0 && f < 1) { a += j.dir * strength * Math.sin(2 * Math.PI * f); rot = j.rot || 0; }
+    }
+    const s = sampleFrom(q0, q0, t);
+    s.acc = new THREE.Vector3(0, 0, -a).applyQuaternion(q0.clone().conjugate()).toArray();
+    s.rot = [rot / Math.PI * 180, 0, 0];
+    pose.update(s);
+    if (swingAt != null && Math.abs(t - swingAt) < 0.01) det.mute(t);
+    det.feed(s, t);
+  }
+  return got.join(',');
+}
+assert.equal(flicks([{ dir: 1, at: 0.5 }, { dir: 1, at: 0.8 }]), '1', 'two forward flicks: to the net');
+assert.equal(flicks([{ dir: -1, at: 0.5 }, { dir: -1, at: 0.8 }]), '-1', 'two pulls back: to the baseline');
+assert.equal(flicks([{ dir: 1, at: 0.5 }]), '', 'one flick is not enough');
+assert.equal(flicks([{ dir: 1, at: 0.5 }, { dir: 1, at: 1.6 }]), '', 'two flicks too far apart');
+assert.equal(flicks([{ dir: 1, at: 0.5, rot: 8 }, { dir: 1, at: 0.8, rot: 8 }]), '', 'a fast-turning phone (a swing) is not a flick');
+assert.equal(flicks([{ dir: 1, at: 0.5 }, { dir: 1, at: 0.8 }], { strength: 6 }), '', 'gentle pushes are not flicks');
+assert.equal(flicks([{ dir: 1, at: 0.5 }, { dir: 1, at: 0.8 }], { swingAt: 0.3 }), '', 'no flicks just after a swing');
+assert.equal(flicks([{ dir: 1, at: 0.5 }, { dir: -1, at: 0.8 }]), '', 'forward then back does nothing');
+// A swing (turning fast) never counts as a flick, even with the phone accelerating forward.
+{
+  const pose = new RacketPose();
+  const got = [];
+  const det = new FlickDetector(pose, (d) => got.push(d));
+  const q0 = ready('A');
+  let prev = q0.clone();
+  const ax = new THREE.Vector3(0, 1, 0);
+  for (let k = 0; k < 3; k++) {
+    for (let i = 0; i <= 18; i++) {
+      const t = k * 1 + i / HZ, f = i / 18;
+      const q = new THREE.Quaternion().setFromAxisAngle(ax, (-150 + 180 * (1 - Math.cos(Math.PI * f)) / 2) * Math.PI / 180).multiply(q0);
+      const s = sampleFrom(prev, q, t);
+      s.acc = new THREE.Vector3(0, 0, -30 * Math.sin(2 * Math.PI * f)).applyQuaternion(q.clone().conjugate()).toArray();
+      pose.update(s); det.feed(s, t); prev = q;
+    }
+  }
+  assert.equal(got.length, 0, 'swings with forward acceleration are not flicks');
+}
 
 // Free-form racket motion: segments turning the racket about the vertical to
 // `to` degrees (0 = ready, pointing forward; - = to the right/forehand side)

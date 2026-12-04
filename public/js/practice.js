@@ -1,7 +1,7 @@
 // Step 2 practice court: a ball machine feeds balls, the phone is the racket.
 import * as THREE from '../vendor/three.module.min.js';
 import { connectPhone } from './host.js';
-import { RacketPose, SwingDetector } from './racket.js';
+import { RacketPose, SwingDetector, FlickDetector } from './racket.js';
 import { tuningSpec, setupTuning } from './tuning.js';
 import { newMatch, addPoint, pointCall, server, serveSide as matchServeSide } from './score.js';
 import { createShotInfo, swingCard } from './shotinfo.js';
@@ -201,8 +201,10 @@ resize();
 const pose = new RacketPose();
 let handed = store.get('tennis.hand', 'right');
 $('hand').value = handed;
-const detector = new SwingDetector(pose, (s) => onSwing(s), { handed });
-const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts));
+const detector = new SwingDetector(pose, (s) => { flicks.mute(s.detectedAt); onSwing(s); }, { handed });
+// Two quick flicks of the phone forward: rush the net. Two quick pulls back: back to the baseline.
+const flicks = new FlickDetector(pose, (dir) => { if ((dir > 0) !== atNet) { setNet(dir > 0); phone.send({ type: 'buzz', ms: 80 }); } });
+const tuning = setupTuning($('tune'), $('tunebtn'), tuningSpec(TUNE, detector.opts, flicks.opts));
 
 function setStatus(text, state) {
   $('status').textContent = text;
@@ -211,11 +213,9 @@ function setStatus(text, state) {
 }
 const phone = connectPhone({
   qrEl: $('qr'), urlEl: $('url'), onStatus: setStatus,
-  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); watchToss(s, t); },
+  onMotion: (s, t) => { pose.update(s); detector.feed(s, t / 1000); if (detector.state !== 'idle') flicks.mute(t / 1000); flicks.feed(s, t / 1000); watchToss(s, t); },
   onControl: (msg) => {
     if (msg.type === 'calibrate') calibrate();
-    if (msg.type === 'net') setNet(!atNet);
-    if (msg.type === 'hello') phone.send({ type: 'net', on: atNet });
   },
 });
 
@@ -244,7 +244,7 @@ let rally = null;           // { phase: 'incoming'|'outgoing', ... }
 let nextFeed = 1.5;         // seconds until the machine fires
 const session = { balls: 0, hits: 0, in: 0, streak: 0 };
 window.__stats = phone.stats;
-const debug = window.__practice = { setNet: (on) => setNet(on), get atNet() { return atNet; }, shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
+const debug = window.__practice = { setNet: (on) => setNet(on), flicks: () => flicks, get atNet() { return atNet; }, shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
 
 const info = createShotInfo($('info'), { store, button: $('infobtn'), showFor: () => TUNE.infoShow });
 debug.info = info;
@@ -256,32 +256,28 @@ addEventListener('keydown', (e) => {
   if (e.key === 't' || e.key === 'T') toss(1.2);
   if (e.key === 'v' || e.key === 'V') setView(view === 'first' ? 'third' : 'first');
   if (e.key === 'i' || e.key === 'I') info.toggle();
-  if (e.key === 'n' || e.key === 'N') setNet(!atNet);
   if (e.key === ' ') { e.preventDefault(); togglePause(); }
 });
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
 // ---------- At the net ----------
-// "To the net" (N, the menu button or the phone's button) moves the player in
+// Two quick flicks of the phone forward (FlickDetector) move the player in
 // to volley: the ball is met before it bounces, a little in front of the body.
-// In a match the player goes back to the baseline when the point ends; in
-// practice they stay at the net until sent back.
+// Two quick pulls back return them to the baseline. In a match every point
+// also starts from the baseline; in practice they stay at the net until pulled back.
 let atNet = false;
 const standZ = () => (atNet ? TUNE.netZ : TUNE.playerZ);
 const contactZ = () => (atNet ? TUNE.netZ - TUNE.volleyReach : TUNE.hitZ);
 function setNet(on) {
   if (ballMode === 'serve') on = false;
   atNet = on;
-  $('netbtn').firstChild.textContent = on ? 'Back to baseline ' : 'To the net ';
-  phone.send({ type: 'net', on });
   // A ball already on its way: meet it at the new spot if there is still time.
   if (rally?.phase === 'incoming' && !rally.hit && !rally.actualCross && ball) {
     const plan = planContact(performance.now() / 1000, rally.kind === 'high');
     if (plan) Object.assign(rally, plan);
   }
 }
-$('netbtn').onclick = () => setNet(!atNet);
 
 // Fires the ball from the machine and predicts the contact point: for a
 // groundstroke where it crosses the contact plane after the bounce, for a high
@@ -595,6 +591,23 @@ function flash(text, cls) {
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { el.className = ''; }, 1100);
 }
+
+// Test hook: two quick flicks of the phone forward (dir 1) or back (-1), as phone samples (60 per second).
+debug.flick = (dir = 1, strength = 25) => {
+  const back = pose.quaternion(new THREE.Quaternion()).invert();
+  let t = performance.now() / 1000 + 1000, fired = null;
+  const feed = (a) => {
+    const acc = new THREE.Vector3(0, 0, -dir * a).applyQuaternion(back).toArray();
+    const r = flicks.feed({ acc, rot: [0, 0, 0], orient: [0, 0, 0] }, t);
+    if (r) fired = r;
+    t += 1 / 60;
+  };
+  for (let k = 0; k < 2; k++) {
+    for (let i = 0; i < 12; i++) feed(strength * Math.sin(2 * Math.PI * i / 12));   // jab, then the hand stops it
+    for (let i = 0; i < 6; i++) feed(0);
+  }
+  return fired;
+};
 
 // Test hook: a perfectly timed swing (forehand, or smash for a high ball) for the next ball.
 debug.perfectSwing = (type = null, extra = {}) => new Promise((resolve) => {

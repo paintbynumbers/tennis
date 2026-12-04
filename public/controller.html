@@ -20,8 +20,6 @@
     font: inherit; font-weight: 700; font-size: 18px; padding: 18px 36px; min-width: 240px; }
   button:disabled { opacity: .4; }
   #cal { background: #6fd3ff; min-width: 240px; }
-  #net { background: #ffd166; min-width: 240px; padding: 28px 36px; font-size: 20px; }
-  #net.on { background: #ff9f68; }
   dl { display: grid; grid-template-columns: auto auto; gap: 4px 16px; margin: 0; font-variant-numeric: tabular-nums; }
   dt { color: var(--muted); text-align: right; } dd { margin: 0; text-align: left; }
   .hint { color: var(--muted); font-size: 14px; max-width: 320px; }
@@ -33,14 +31,13 @@
   <div id="status">Connecting…</div>
   <button id="go">Start</button>
   <button id="cal" hidden>Calibrate</button>
-  <button id="net" hidden>Go to the net</button>
   <label class="hint" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sound" checked> Hit sound on the phone</label>
   <dl>
     <dt>Link</dt><dd id="link">–</dd>
     <dt>Samples/s</dt><dd id="rate">–</dd>
     <dt>Latency</dt><dd id="lat">–</dd>
   </dl>
-  <p class="hint">Hold the phone like a racket handle: top of the phone pointing at the game screen, phone on its edge. Hold still there and tap Calibrate. Tap Go to the net to move in and volley (hit the ball before it bounces). Keep this page open while you play.</p>
+  <p class="hint">Hold the phone like a racket handle: top of the phone pointing at the game screen, phone on its edge. Hold still there and tap Calibrate. Flick the phone straight forward twice, quickly, to rush the net and volley; pull it straight back twice to return to the baseline. Keep this page open while you play.</p>
 </main>
 <script type="module">
 import { config } from './js/config.js';
@@ -89,7 +86,6 @@ link.addEventListener('control', (e) => {
   const msg = JSON.parse(e.detail);
   if (msg.type === 'ping') link.send('control', JSON.stringify({ type: 'pong', t: msg.t }));
   if (msg.type === 'latency') $('lat').textContent = `${msg.ms.toFixed(1)} ms`;
-  if (msg.type === 'net') showNet(msg.on);
   if (msg.type === 'buzz') { haptic(msg.ms || 30); if (msg.kind === 'hit') hitSound(); }
 });
 
@@ -98,17 +94,6 @@ function describeRoute(r) {
   if (r.local === 'srflx' || r.remote === 'srflx' || r.local === 'prflx' || r.remote === 'prflx') return 'direct (via STUN)';
   return 'direct (local network)';
 }
-
-// Go to the net (volleys) or back to the baseline. The game screen answers with
-// where the player is now, so the label always matches the game.
-function showNet(on) {
-  $('net').textContent = on ? 'Back to the baseline' : 'Go to the net';
-  $('net').classList.toggle('on', !!on);
-}
-$('net').addEventListener('click', () => {
-  link.send('control', JSON.stringify({ type: 'net' }));
-  haptic(20);
-});
 
 $('cal').addEventListener('click', () => {
   link.send('control', JSON.stringify({ type: 'calibrate' }));
@@ -248,7 +233,6 @@ $('go').addEventListener('click', async () => {
   keepAwake();
   $('go').textContent = 'Streaming';
   $('cal').hidden = false;
-  $('net').hidden = false;
   $('go').disabled = true;
   setStatus(connected ? 'Connected. Swing away!' : 'Motion on. Waiting for the game screen…');
   link.send('control', JSON.stringify({ type: 'hello', ua: navigator.userAgent, streaming, sim }));
