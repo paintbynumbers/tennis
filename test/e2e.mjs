@@ -239,8 +239,8 @@ try {
   }
   // At the net: groundstroke balls are volleyed before they bounce and land in.
   await host.selectOption('#balls', 'ground');
-  const fired = await host.evaluate(() => window.__practice.flick(1));
-  if (fired !== 1 || !(await host.evaluate(() => window.__practice.atNet))) throw new Error('two forward flicks should send the player to the net');
+  const fired = await host.evaluate(() => window.__practice.netGesture());
+  if (!fired || !(await host.evaluate(() => window.__practice.atNet))) throw new Error('the net rush gesture should send the player to the net');
   for (let i = 0; i < 3; i++) {
     await host.waitForFunction(() => window.__practice.rally?.phase === 'incoming' && window.__practice.rally.kind === 'ground' && window.__practice.rally.volley, null, { timeout: 15000 });
     const n = await host.evaluate(() => window.__practice.results.length);
@@ -254,8 +254,8 @@ try {
     if (i === 0) await host.screenshot({ path: 'test/volley.png' });
   }
   // Back to the baseline: groundstrokes again.
-  await host.evaluate(() => window.__practice.flick(-1));
-  if (await host.evaluate(() => window.__practice.atNet)) throw new Error('two pulls back should return the player to the baseline');
+  await host.evaluate(() => window.__practice.netGesture());
+  if (await host.evaluate(() => window.__practice.atNet)) throw new Error('the gesture again should return the player to the baseline');
   await host.waitForFunction(() => window.__practice.rally?.phase === 'incoming' && !window.__practice.rally.volley, null, { timeout: 15000 });
   // In a match every point starts from the baseline.
   await host.evaluate(() => window.__practice.setNet(true));
