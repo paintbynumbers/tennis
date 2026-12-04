@@ -76,6 +76,7 @@ export function tuningSpec(T, S) {
       [S, 'startSpeed', 'Swing starts at (rad/s)', 2, 12, 0.25, 'Racket turning faster than this starts a swing (5 ≈ 290°/s).'],
       [S, 'minPeak', 'Smallest swing (rad/s)', 3, 20, 0.25, 'Swings whose top speed stays below this are ignored (7 ≈ 400°/s).'],
       [S, 'releaseRatio', 'Contact reported at', 0.5, 0.98, 0.01, 'Contact is reported when speed drops to this share of the peak. Higher = sooner.'],
+      [S, 'minForward', 'Forward share of a swing', -1, 1, 0.05, 'How much of the racket head\'s path must go towards the net. Keeps take-backs and moving the racket across to the other side from counting as swings (-1 = off).'],
       [S, 'smashShaftUp', 'Racket up for a smash', 0, 1, 0.05, 'How far up the racket must point at contact to count as a smash (1 = straight up).'],
     ]],
   ];
