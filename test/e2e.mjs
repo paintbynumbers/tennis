@@ -61,11 +61,11 @@ try {
     if (i === 0) await host.screenshot({ path: 'test/practice.png' });
   }
   if (!results.every((r) => r === 'IN' || r === 'DEEP')) throw new Error('perfect swings should land in');
-  // Shot info card: shows the factors behind the hit and then the outcome.
+  // Shot info card: four words about the swing, no numbers.
   {
-    const card = await host.evaluate(() => ({ text: document.getElementById('info').innerText, shown: document.getElementById('info').classList.contains('show') }));
-    console.log('info card:', JSON.stringify(card.text));
-    if (!card.shown || !/Timing/.test(card.text) || !/Swing path/.test(card.text) || !/(IN|DEEP)/.test(card.text)) throw new Error('shot info card should show the hit and its outcome');
+    const card = await host.evaluate(() => ({ rows: window.__practice.info.last, text: document.getElementById('info').innerText }));
+    console.log('info card:', JSON.stringify(card.rows));
+    if (JSON.stringify(card.rows) !== JSON.stringify([['Stroke', 'Forehand'], ['Direction', 'up'], ['Face', 'neutral'], ['Speed', 'normal']]) || /\d/.test(card.text)) throw new Error('shot info card should show stroke, direction, face and speed without numbers');
     await host.screenshot({ path: 'test/info-hit.png' });
   }
 
@@ -120,9 +120,9 @@ try {
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot }));
     console.log('badly closed face ->', r.result, JSON.stringify(r.shot));
     if (r.result !== 'NET') throw new Error('a badly closed face should hit the net');
-    const t = await host.evaluate(() => document.getElementById('info').innerText);
-    console.log('info card (net):', JSON.stringify(t));
-    if (!/too low to clear the net/.test(t) || !/closed past/.test(t)) throw new Error('the info card should say why the ball hit the net');
+    const t = await host.evaluate(() => JSON.stringify(window.__practice.info.last));
+    console.log('info card (net):', t);
+    if (!t.includes('["Face","closed"]') || !t.includes('["Direction","neutral"]')) throw new Error('the info card should show a closed face on a level swing');
   }
 
   // Racket position counts: aimed at the ball it hits, a smash at a ground ball misses.
@@ -135,9 +135,9 @@ try {
     const r = await host.evaluate(() => ({ hit: window.__practice.rally.hit, miss: window.__practice.lastMiss }));
     console.log('racket at the ball -> hit', hit, '; smash at a ground ball ->', JSON.stringify(r));
     if (!hit || r.hit || !r.miss) throw new Error('racket position should decide hit or miss');
-    const t = await host.evaluate(() => document.getElementById('info').innerText);
-    console.log('info card (miss):', JSON.stringify(t));
-    if (!/racket not at the ball/.test(t)) throw new Error('the info card should explain a racket miss');
+    const t = await host.evaluate(() => JSON.stringify(window.__practice.info.last));
+    console.log('info card (miss):', t);
+    if (!t.includes('["Stroke","Smash"]')) throw new Error('the info card should show a missed swing too');
     await host.screenshot({ path: 'test/info-miss.png' });
   }
 
@@ -185,10 +185,10 @@ try {
     const r = await host.evaluate(() => ({ result: window.__practice.results.at(-1), shot: window.__practice.rally.shot, bounce: window.__practice.bounces.at(-1) }));
     console.log('serve ->', r.result, JSON.stringify(r.shot), 'bounce', JSON.stringify(r.bounce));
     if (r.result !== 'IN') throw new Error('a well-hit serve should land in the service box');
-    const t = await host.evaluate(() => document.getElementById('info').innerText);
+    const t = await host.evaluate(() => JSON.stringify(window.__practice.info.last));
     const want = i === 2 ? 'Slice serve' : 'Flat serve';
-    if (!t.includes(want) || !/Kick.*Slice/s.test(t)) throw new Error(`the info card should show the serve type table (${want}): ${t}`);
-    if (i === 2) { console.log('info card (serve):', JSON.stringify(t)); await host.screenshot({ path: 'test/info-serve.png' }); }
+    if (!t.includes(want)) throw new Error(`the info card should call it a ${want}: ${t}`);
+    if (i === 2) { console.log('info card (serve):', t); await host.screenshot({ path: 'test/info-serve.png' }); }
   }
   // A kick serve: brushing up.
   {
@@ -196,8 +196,8 @@ try {
     await host.waitForTimeout(600);
     await host.evaluate(() => window.__practice.toss(1.1));
     await host.evaluate(() => window.__practice.perfectServe(2.35, { lift: 4 }));
-    const t = await host.evaluate(() => document.getElementById('info').innerText);
-    console.log('info card (kick):', JSON.stringify(t.split('\n')[0]));
+    const t = await host.evaluate(() => JSON.stringify(window.__practice.info.last));
+    console.log('info card (kick):', t);
     if (!t.includes('Kick serve')) throw new Error('a low-to-high serve should be called a kick');
   }
   // The toggle hides the card and is remembered.
