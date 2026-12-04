@@ -4,7 +4,7 @@
 const KEY = 'tennis.tune.v2'; // v2: spin and height model from the swing path (old saved values no longer fit)
 
 // [object, key, label, min, max, step, hint]
-export function tuningSpec(T, S) {
+export function tuningSpec(T, S, F) {
   return [
     ['Info flash', [
       [T, 'infoShow', 'Show time (s)', 1, 20, 0.5, 'How long the info card stays on screen after each shot.'],
@@ -50,6 +50,15 @@ export function tuningSpec(T, S) {
       [T, 'sliceLobFrom', 'Face open for a slice lob (°)', 10, 70, 1, 'On a high-to-low swing, a face open beyond this lifts the ball (slice lob) instead of skimming it low.'],
       [T, 'sliceLobDepth', 'Slice lob height', 0, 2, 0.05, 'Degrees of launch angle per degree open beyond the slice lob setting.'],
     ]],
+    ['Volley', [
+      [T, 'netZ', 'Where you stand at the net (m)', 1.5, 6, 0.1, 'Distance from the net when you move in to volley.'],
+      [T, 'volleyDist', 'Volley length (m)', 6, 16, 0.5, 'Distance from contact to bounce for a neutral volley.'],
+      [T, 'volleyBase', 'Volley speed, slowest swing (m/s)', 5, 25, 0.5, 'Volley speed for a short punch just over the swing threshold.'],
+      [T, 'volleyPerRad', 'Volley speed per racket speed', 0, 2, 0.05, 'Extra m/s per rad/s of racket speed on a volley.'],
+      [T, 'volleyPace', 'Pace used from the incoming ball', 0, 0.8, 0.05, 'Share of the incoming ball speed a volley sends back.'],
+      [T, 'volleySpin', 'Spin of a neutral volley (rad/s)', -150, 100, 5, 'Negative = a little backspin, as on a punched volley.'],
+      [T, 'volleyHigh', 'Highest volley (m)', 1.2, 2.4, 0.05, 'A loopy ball is met where it has come down to this height; you step back to meet it.'],
+    ]],
     ['Smash', [
       [T, 'smashDist', 'Smash length (m)', 8, 20, 0.5, 'Distance from contact to bounce for a smash.'],
       [T, 'smashBase', 'Smash speed, slowest swing (m/s)', 10, 40, 0.5, 'Smash speed for a swing just over the threshold.'],
@@ -82,6 +91,12 @@ export function tuningSpec(T, S) {
       [S, 'minForward', 'Forward share of a swing', -1, 1, 0.05, 'How much of the racket head\'s path must go towards the net. Keeps take-backs and moving the racket across to the other side from counting as swings (-1 = off).'],
       [S, 'smashShaftUp', 'Racket up for a smash', 0, 1, 0.05, 'How far up the racket must point at contact to count as a smash (1 = straight up).'],
     ]],
+    ...(F ? [['Net rush flick', [
+      [F, 'flickAccel', 'Flick strength (m/s²)', 4, 30, 0.5, 'How hard the phone must be jabbed forward (or pulled back) to count as a flick. Lower = easier, but easier to set off by accident.'],
+      [F, 'flickMaxRot', 'Most turning in a flick (rad/s)', 1, 10, 0.25, 'A flick must hardly turn the phone. Swings turn it fast, so they never count as flicks.'],
+      [F, 'flickGap', 'Time between the two flicks (s)', 0.3, 1.5, 0.05, 'The second flick must come within this time of the first.'],
+      [F, 'flickQuiet', 'No flicks after a swing (s)', 0, 2, 0.05, 'Flicks are ignored for this long after a swing, so the follow-through never sends you to the net.'],
+    ]]] : []),
   ];
 }
 
