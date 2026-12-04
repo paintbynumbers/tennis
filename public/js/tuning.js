@@ -6,6 +6,9 @@ const KEY = 'tennis.tune.v2'; // v2: spin and height model from the swing path (
 // [object, key, label, min, max, step, hint]
 export function tuningSpec(T, S) {
   return [
+    ['Info flash', [
+      [T, 'infoShow', 'Show time (s)', 1, 20, 0.5, 'How long the info card stays on screen after each shot.'],
+    ]],
     ['Timing and aim', [
       [T, 'timingWindow', 'Timing window (s)', 0.05, 0.4, 0.01, 'How early or late a swing may be and still hit the ball, either side.'],
       [T, 'reach', 'Racket reach tolerance (m)', 0.2, 2, 0.05, 'How far the racket strings may be from the ball at contact and still hit it. Higher = more forgiving.'],

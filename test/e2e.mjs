@@ -72,7 +72,11 @@ try {
   // Tuning panel: a slider changes the setting, survives a reload, and Reset restores it.
   {
     await host.click('#tunebtn');
-    const slider = host.locator('#tune input[type=range]').first();
+    // First slider: how long the info card stays up.
+    await host.locator('#tune input[type=range]').first().fill('10');
+    if (await host.evaluate(() => window.__practice.TUNE.infoShow) !== 10) throw new Error('info show time slider did not apply');
+    await host.click('#tune [data-a=reset]');
+    const slider = host.locator('#tune input[type=range]').nth(1);
     await slider.fill('0.3');
     const v = await host.evaluate(() => window.__practice.TUNE.timingWindow);
     if (v !== 0.3) throw new Error(`tuning slider did not apply (${v})`);
@@ -205,6 +209,8 @@ try {
     await host.click('#infobtn');
     const r = await host.evaluate(() => ({ shown: document.getElementById('info').classList.contains('show'), stored: localStorage.getItem('tennis.info'), label: document.getElementById('infobtn').textContent }));
     console.log('info toggle:', JSON.stringify(r));
+    // Show time is a Tuning setting.
+    if (await host.evaluate(() => window.__practice.TUNE.infoShow) !== 6) throw new Error('info card should show for 6 s by default');
     if (r.shown || r.stored !== 'off' || !r.label.includes('off')) throw new Error('the shot info toggle should hide the card and be saved');
     await host.keyboard.press('i');
     if (await host.evaluate(() => localStorage.getItem('tennis.info')) !== 'on') throw new Error('I should toggle shot info back on');
