@@ -44,14 +44,43 @@ the server only relays the connection setup (SDP and ICE candidates).
 - `public/js/host.js`, `rtc.js`, `signaling.js`: QR pairing and the WebRTC link. Two
   data channels: `motion` (unordered, no retransmits, so a late sample is dropped instead
   of delaying newer ones) and `control` (reliable: pings, calibration, vibration).
-- `public/js/config.js`: relay URL and ICE servers. STUN by default; TURN can be added
-  there and is only used when a direct route fails.
+- `public/js/config.js`: relay, lobby and TURN-login URLs, ICE servers. STUN, plus the owner's TURN
+  server once its login is fetched (only used when a direct route fails).
 - `dev-server/server.js`: local static server plus a stand-in for the room relay.
 - Signaling online uses the hockey game's Cloudflare room relay
   (`wss://ilmakiekko-relay.paintbynumbers.workers.dev`, source in paintbynumbers/ilmakiekko
   `tools/relay/worker.js`). The desktop page creates an unlisted room and puts its
   6-letter code in the QR link; the phone joins with it. Add `?relay=wss://...` to the
   page URL to use another relay.
+
+### Two players
+
+Each player opens the game on their own computer and connects their own phone. **Two players**
+opens the lobby: type a name and go online, and everyone else online shows up in the list.
+Challenge one; when they press Play the two computers link up directly (WebRTC) and the match
+starts. The challenger serves first. **Leave match** (or closing the tab) ends it and both go back
+to what they were practising.
+
+- Lobby: ilmakkojahti's 1v1 lobby Worker (`wss://ilmakkojahti-lobby.paintbynumbers.workers.dev/lobby`,
+  source in ilmakkojahti `relay/worker.js`). Tennis says `game: 7001` in its hello, so tennis players
+  only see each other. The lobby passes the two WebRTC descriptions and the TURN login; no game data
+  goes through it. `public/js/twoplayer.js` (lobby and panel), `public/js/matchlink.js` (the link,
+  ported from ilmakkojahti's `web/rtc.js`: no trickle, candidates added after our own gathering,
+  checks restarted when they all go unanswered). `?lobby=wss://…` uses another lobby; the dev
+  server runs a stand-in at `/lobby`.
+- Each screen shows its own player on the near side; the other player's world is turned half a turn
+  (x and z negated), which leaves the ball physics identical. The hitter sends the ball's launch
+  state (position, velocity, spin) and both screens fly the same ball, the receiver catching up by
+  half the ping. The side the ball is coming to calls the point (net, out, fault, double fault,
+  missed) and tells the other, so every point is called once; both keep the same score. Positions go
+  20 times a second over an unreliable channel; shots, tosses and results over a reliable one.
+- TURN: the owner's TURN server (the one ilmakkojahti uses). For the match link the lobby hands the
+  login over with the match. For the phone link the pages fetch it from the same Worker's
+  `GET /turn` (only answered for `https://paintbynumbers.github.io`; added in ilmakkojahti
+  `relay/worker.js`, needs `npx wrangler deploy` there). Without it the phone link stays on STUN.
+  Locally: `TURN_URLS=turn:host:port TURN_USER=… TURN_PASS=… npm run dev`.
+- Test: `node test/twoplayer.mjs` (two pages meet in the lobby stand-in, play a point and a fault,
+  one leaves).
 
 ### Holding the phone
 

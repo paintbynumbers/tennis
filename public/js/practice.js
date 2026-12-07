@@ -5,6 +5,7 @@ import { RacketPose, SwingDetector, NetGesture } from './racket.js';
 import { tuningSpec, setupTuning } from './tuning.js';
 import { newMatch, addPoint, pointCall, server, serveSide as matchServeSide } from './score.js';
 import { createShotInfo, swingCard } from './shotinfo.js';
+import { setupTwoPlayer } from './twoplayer.js';
 import { COURT, BALL_RADIUS, newBall, step, solveElevation, velocity, spinFor, predictBounce } from './physics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -242,7 +243,12 @@ const setView = (v) => { view = v; $('view').value = v; store.set('tennis.view',
 $('view').onchange = (e) => setView(e.target.value);
 let ballMode = store.get('tennis.balls', 'ground');
 $('balls').value = ballMode;
-$('balls').onchange = (e) => { ballMode = e.target.value; store.set('tennis.balls', ballMode); if (ballMode === 'rally') match = newMatch(); if (ballMode === 'serve') setNet(false); showScore(); };
+if (ballMode === 'online') ballMode = 'rally';
+$('balls').onchange = (e) => { if (ballMode === 'online') return; ballMode = e.target.value; store.set('tennis.balls', ballMode); if (ballMode === 'rally') match = newMatch(); if (ballMode === 'serve') setNet(false); showScore(); };
+
+// A match: against the computer (rally) or another player (online, two-player).
+const isMatch = () => ballMode === 'rally' || ballMode === 'online';
+const online = () => ballMode === 'online';
 
 // ---------- Game state ----------
 let level = 1;
@@ -257,7 +263,7 @@ const debug = window.__practice = { setNet: (on) => setNet(on), netGesture: () =
 const info = createShotInfo($('info'), { store, button: $('infobtn'), showFor: () => TUNE.infoShow });
 debug.info = info;
 $('pause').onclick = () => togglePause();
-function togglePause() { paused = !paused; $('pause').firstChild.textContent = paused ? 'Resume ' : 'Pause '; }
+function togglePause() { if (online()) return; paused = !paused; $('pause').firstChild.textContent = paused ? 'Resume ' : 'Pause '; }
 addEventListener('keydown', (e) => {
   if (['SELECT', 'INPUT'].includes(e.target.tagName)) return;
   if (e.key === 'c' || e.key === 'C') calibrate();
@@ -529,6 +535,7 @@ function hitBall(s, dt, volley = false) {
   rally.shot = { type: s.type, volley, high, speed: shotSpeed, heading, elev, neutral, topspin, dt };
   info.show(swingCard(s, stroke, dt));
   rally.from = from.map((v) => +v.toFixed(2));
+  if (online()) sendShot(false, high);
   session.hits++;
   updateSession();
   phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
@@ -552,36 +559,51 @@ function showSwing(s) {
 let match = newMatch();
 const YOUR_POINT = ['WINNER', 'CPU NET', 'CPU OUT', 'CPU DOUBLE FAULT'];
 let secondServe = false;   // the last serve of this point was a fault
+const oppName = () => (online() ? opp.name : 'Computer');
 function showScore() {
-  $('score').hidden = ballMode !== 'rally';
-  const row = (i) => `<td>${i ? 'Computer' : 'You'}${server(match) === i && match.winner == null ? ' <span class="srv">●</span>' : ''}</td>${match.sets.map((g) => `<td>${g[i]}</td>`).join('')}<td class="cur">${match.games[i]}</td>`;
+  $('score').hidden = !isMatch();
+  $('score').style.bottom = `${$('controls').offsetHeight + 24}px`;   // above the buttons, however many rows they take
+  const row = (i) => `<td>${i ? esc(oppName()) : 'You'}${server(match) === i && match.winner == null ? ' <span class="srv">●</span>' : ''}</td>${match.sets.map((g) => `<td>${g[i]}</td>`).join('')}<td class="cur">${match.games[i]}</td>`;
   $('score-table').innerHTML = `<tr>${row(0)}</tr><tr>${row(1)}</tr>`;
-  $('score-call').textContent = match.winner != null ? (match.winner ? 'Computer wins the match' : 'You win the match!') : (match.tiebreak ? 'Tiebreak ' : '') + pointCall(match);
+  $('score-call').textContent = match.winner != null ? (match.winner ? `${oppName()} wins the match` : 'You win the match!') : (match.tiebreak ? 'Tiebreak ' : '') + pointCall(match, ['you', online() ? opp.name : 'computer']);
 }
-// Rally mode: every finished rally is a point for someone.
-function scorePoint(result) {
-  if (match.winner != null) match = newMatch();
-  const w = YOUR_POINT.includes(result) ? 0 : 1;
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// A new match. Two players: the challenger (host) serves first.
+function freshMatch() {
+  const m = newMatch();
+  if (online() && !opp.host) m.server = m.tbFirst = 1;
+  return m;
+}
+// Match: every finished rally is a point for someone (w: 0 you, 1 the opponent).
+function scorePoint(result, w = YOUR_POINT.includes(result) ? 0 : 1) {
+  if (match.winner != null) match = freshMatch();
   const done = addPoint(match, w);
   showScore();
-  const who = w ? 'Computer' : 'You';
+  const who = w ? oppName() : 'You';
   return done === 'match' ? `${who.toUpperCase()} WIN${w ? 'S' : ''} THE MATCH` : done === 'set' ? `SET ${who.toUpperCase()}` : done === 'game' ? `GAME ${who.toUpperCase()}` : result;
 }
 debug.match = () => match;
 showScore();
+addEventListener('resize', showScore);
 
-function finishRally(result, cls) {
+// opts (two players): winner 0/1, label: what to show, remote: the other side called it.
+function finishRally(result, cls, opts = {}) {
   debug.results.push(result);
   secondServe = false;
-  if (ballMode === 'rally') { const text = scorePoint(result); if (text !== result) { flash(text, cls); flashHold = true; } }
+  const w = opts.winner ?? (YOUR_POINT.includes(result) ? 0 : 1);
+  // Two players: the side the ball was coming to calls the point and tells the other.
+  if (online() && !opts.remote) tp.send({ type: 'result', result, iWin: w === 0 });
+  const label = opts.label ?? (online() ? ONLINE_LABEL[result] || result : result);
+  if (isMatch()) { const text = scorePoint(label, w); if (text !== label) { flash(text, cls); flashHold = true; } }
   debug.bounces = (debug.bounces || []).concat([ball?.firstBounce && ball.firstBounce.map((v) => +v.toFixed(2))]);
   if (result === 'IN' || result === 'DEEP') { session.in++; session.streak++; } else session.streak = 0;
   updateSession();
-  if (!flashHold) flash(result, cls);
+  if (!flashHold) flash(label, cls);
   flashHold = false;
+  rally = rally || {};
   rally.phase = 'done';
   rally.wait = 1.4;
-  nextFeed = ballMode === 'rally' ? 1.6 : TUNE.machine[level].every - 1.2;
+  nextFeed = isMatch() ? 1.6 : TUNE.machine[level].every - 1.2;
 }
 
 function updateSession() {
@@ -757,6 +779,7 @@ function serveFault(byCpu) {
     rally.phase = 'done';
     nextFeed = 1.3;
   } else finishRally(byCpu ? 'CPU DOUBLE FAULT' : 'DOUBLE FAULT', byCpu ? 'good' : 'bad');
+  if (online() && byCpu && secondServe) tp.send({ type: 'fault' });
 }
 const inServiceBox = ([x, z], side, toFar) => {
   const r = BALL_RADIUS, zz = toFar ? -z : z;              // toFar: the computer's half
@@ -764,14 +787,15 @@ const inServiceBox = ([x, z], side, toFar) => {
   return zz >= -r && zz <= COURT.serviceLine + r && xx * side >= -r && Math.abs(x) <= COURT.singlesHalfWidth + r;
 };
 function cpuMove(dt) {
-  cpu.visible = ballMode === 'rally';
-  machine.visible = ballMode !== 'rally' && ballMode !== 'serve';
+  cpu.visible = isMatch();
+  machine.visible = !isMatch() && ballMode !== 'serve';
   if (!cpu.visible) return;
-  if (rally?.kind === 'cpuserve' && rally.phase === 'cputoss') cpuTarget.set(-serveSide * TUNE.serveX, 0, -COURT.halfLength - 0.3);
+  if (online()) cpuTarget.copy(oppPos);
+  else if (rally?.kind === 'cpuserve' && rally.phase === 'cputoss') cpuTarget.set(-serveSide * TUNE.serveX, 0, -COURT.halfLength - 0.3);
   else if (rally?.kind === 'serve' && rally.phase !== 'cpu') cpuTarget.set(-serveSide * 2.3, 0, -COURT.halfLength - 0.5);
   else if (!rally || rally.phase !== 'cpu') cpuTarget.set(rally?.phase === 'incoming' ? cpuTarget.x * 0.98 : 0, 0, -TUNE.playerZ);
   const dx = cpuTarget.x - cpu.position.x, dz = cpuTarget.z - cpu.position.z, d = Math.hypot(dx, dz);
-  if (d > 1e-4) { const k = Math.min(d, TUNE.cpuSpeed * dt) / d; cpu.position.x += dx * k; cpu.position.z += dz * k; }
+  if (d > 1e-4) { const k = Math.min(d, (online() ? 14 : TUNE.cpuSpeed) * dt) / d; cpu.position.x += dx * k; cpu.position.z += dz * k; }
   // Swing animation: racket from behind to across in 0.3 s, then back.
   const arm = cpu.userData.arm;
   cpuSwingT = Math.min(1, cpuSwingT + dt / 0.6);
@@ -791,6 +815,99 @@ function cpuMove(dt) {
   }
 }
 
+// ---------- Two players (online) ----------
+// Each player has their own screen and phone and sees themselves on the near
+// side; the other player's world is turned half a turn about the net post line
+// (x and z negated), which leaves the ball physics exactly the same. The player
+// who hits sends the ball's launch state (where, how fast, which spin); both
+// screens then fly the same ball. The side the ball is coming to calls the
+// point (net, out, double fault, missed) and tells the other, so each point is
+// called once. Positions go over the unreliable channel 20 times a second.
+const ONLINE_LABEL = { 'CPU NET': 'NET', 'CPU OUT': 'OUT', 'CPU DOUBLE FAULT': 'DOUBLE FAULT' };
+let opp = { name: 'Opponent', host: false };
+let prevMode = 'rally', posT = 0;
+const oppPos = new THREE.Vector3(0, 0, -TUNE.playerZ);
+const turn = (a) => [-a[0], a[1], -a[2]];
+const tp = setupTwoPlayer({
+  panel: $('lobby'), button: $('lobbybtn'), store,
+  onStart: (m) => startOnline(m), onMessage: (msg) => onlineMessage(msg), onEnd: (why) => endOnline(why),
+});
+debug.online = { tp, get opp() { return opp; } };
+
+function startOnline({ name, host }) {
+  opp = { name, host };
+  if (ballMode !== 'online') prevMode = ballMode === 'serve' ? 'rally' : ballMode;
+  ballMode = 'online';
+  $('balls').value = 'online'; $('balls').disabled = true;
+  if (paused) { paused = false; $('pause').firstChild.textContent = 'Pause '; }
+  setNet(false);
+  match = freshMatch();
+  secondServe = false;
+  ball = null;
+  rally = { phase: 'done' };
+  nextFeed = 2.5;
+  oppPos.set(0, 0, -TUNE.playerZ);
+  showScore();
+  flash(`VS ${name}`, 'meh');
+}
+function endOnline(why) {
+  if (!online()) return;
+  ballMode = prevMode;
+  $('balls').value = ballMode; $('balls').disabled = false;
+  ball = null; rally = null; nextFeed = 1.5; secondServe = false;
+  match = newMatch();
+  showScore();
+  flash('MATCH OVER', 'meh');
+  debug.online.ended = why;
+}
+// Your shot or serve is on its way: send its launch state.
+function sendShot(serve, high) {
+  tp.send({ type: 'shot', p: ball.p, v: ball.v, w: ball.w, serve, high, side: serveSide });
+}
+// The other player's shot: fly it from where it was hit, caught up by the
+// one-way delay, and plan your contact as for a computer ball.
+function receiveShot(msg, now) {
+  ball = newBall(turn(msg.p), turn(msg.v), turn(msg.w));
+  const lat = Math.min(0.25, (tp.stats.rtt || 0) / 2000);
+  acc += lat;                          // the loop flies the ball forward by this much at once
+  if (msg.serve) { cpu.userData.serveT = 0; serveSide = msg.side; } else cpuSwingT = 0;
+  let high = false, plan = planContact(now, false);
+  if (!plan && msg.high) { plan = planContact(now, true); high = !!plan; }
+  if (!plan) plan = planContact(now, false, true);
+  plan.crossAt -= lat;
+  rally = { phase: 'incoming', kind: high ? 'high' : 'ground', launched: now, actualCross: null, hit: false, cpu: true, cpuServe: !!msg.serve, ...plan };
+  session.balls++;
+  updateSession();
+}
+function onlineMessage(msg) {
+  if (!online()) return;
+  const now = performance.now() / 1000;
+  if (msg.type === 'pos') oppPos.set(-msg.x, 0, -msg.z);
+  else if (msg.type === 'toss') {
+    // Their toss: shown, not judged.
+    ball = newBall(turn(msg.p), turn(msg.v));
+    serveSide = msg.side;
+    if (atNet) setNet(false);
+    rally = { kind: 'cpuserve', phase: 'cputoss', t: 0, tossT: 0, remote: true };
+  } else if (msg.type === 'shot') receiveShot(msg, now);
+  else if (msg.type === 'fault') {
+    secondServe = true;
+    flash('FAULT', 'bad');
+    rally = rally || {};
+    rally.phase = 'done';
+    nextFeed = 1.3;
+  } else if (msg.type === 'result') {
+    // They called the point on your ball (or their own miss).
+    const label = msg.result === 'MISS' ? 'WINNER' : ONLINE_LABEL[msg.result] || msg.result;
+    finishRally(msg.result, msg.iWin ? 'bad' : 'good', { winner: msg.iWin ? 1 : 0, label, remote: true });
+  }
+}
+function onlineUpdate(dt) {
+  if (rally?.remote && rally.phase === 'cputoss') rally.t += dt;
+  posT -= dt;
+  if (posT <= 0) { posT = 0.05; tp.sendFast({ type: 'pos', x: +player.position.x.toFixed(3), z: +player.position.z.toFixed(3) }); }
+}
+
 // ---------- Serve practice ----------
 // Flick the phone straight up to toss the ball, then swing at it as it comes
 // down. Serves alternate between the deuce (right) and ad (left) sides and must
@@ -800,7 +917,7 @@ function serveUpdate(dt) {
   if (rally?.kind !== 'serve') rally = { kind: 'serve', phase: 'ready' };
   if (rally.phase === 'done') { rally.wait -= dt; if (rally.wait <= 0) { rally = { kind: 'serve', phase: 'ready' }; ball = null; } }
 }
-const playerServes = () => ballMode === 'serve' || (ballMode === 'rally' && rally?.kind === 'serve');
+const playerServes = () => ballMode === 'serve' || (isMatch() && rally?.kind === 'serve');
 function serveReady() {
   return playerServes() && rally?.phase === 'ready'
     && Math.hypot(player.position.x - serveSide * TUNE.serveX, player.position.z - COURT.halfLength - 0.3) < 0.05;
@@ -837,6 +954,7 @@ function toss(rise) {
   const h = ballInHand(new THREE.Vector3());
   ball = newBall([h.x, h.y, h.z], [0, Math.sqrt(2 * 9.81 * rise), 0]);
   rally = { kind: 'serve', phase: 'toss', hit: false, hist: [], tossAt: performance.now() / 1000 };
+  if (online()) tp.send({ type: 'toss', p: ball.p, v: ball.v, side: serveSide, second: secondServe });
   clearSwingPanel();
   info.clear();
   $('h-type').textContent = 'serve';
@@ -892,6 +1010,7 @@ function serveSwing(s) {
   ball = newBall(from, v, spinOf(v.map((x) => x / speed)));
   rally.phase = 'outgoing';
   rally.shot = { type: 'serve', speed, heading, elev, topspin, sidespin: side, aimAt: [+tx.toFixed(2), +tz.toFixed(2)] };
+  if (online()) sendShot(true, false);
   phone.send({ type: 'buzz', ms: 35, kind: 'hit' });
   $('h-timing').textContent = `hit ${bp[1].toFixed(1)} m high`;
   $('h-ball').textContent = `${(speed * 3.6).toFixed(0)} km/h`;
@@ -902,6 +1021,16 @@ function serveSwing(s) {
   info.show(swingCard(s, serveType));
 }
 function judgeServe(ev, now) {
+  // Two players: the receiver calls it; here just show where it landed.
+  if (online()) {
+    if (ev.includes('net')) rally.phase = 'remote';
+    else if (ev.includes('bounce') && ball.bounces === 1) {
+      const [x, z] = ball.firstBounce, r = BALL_RADIUS;
+      showMarker(ball.firstBounce, z <= r && z >= -COURT.serviceLine - r && x * -serveSide >= -r && Math.abs(x) <= COURT.singlesHalfWidth + r);
+      rally.phase = 'remote';
+    }
+    return;
+  }
   if (ev.includes('net')) { serveDone('NET', 'bad'); return; }
   if (!ev.includes('bounce') || ball.bounces !== 1) return;
   const [x, z] = ball.firstBounce;
@@ -914,7 +1043,7 @@ function judgeServe(ev, now) {
   marker.material.opacity = 0.9;
 }
 function serveDone(result, cls) {
-  if (ballMode === 'rally') { serveFault(false); return; }
+  if (isMatch()) { serveFault(false); return; }
   finishRally(result, cls);
   serveSide = -serveSide;
 }
@@ -941,10 +1070,11 @@ let lookY = 0.6, camZ = TUNE.playerZ + 4.2;
 
 function update(now, dt) {
   if (ballMode === 'serve') serveUpdate(dt);
-  else if (!rally || rally.phase === 'done' || (rally.kind === 'serve' && ballMode !== 'rally')) {
+  else if (!rally || rally.phase === 'done' || (rally.kind === 'serve' && !isMatch())) {
     nextFeed -= dt;
-    if (nextFeed <= 0) { nextFeed = TUNE.machine[level].every; if (ballMode === 'rally') startPoint(now); else feedBall(now); }
+    if (nextFeed <= 0) { nextFeed = TUNE.machine[level].every; if (isMatch()) startPoint(now); else feedBall(now); }
   }
+  if (online()) onlineUpdate(dt);
   if (ballMode === 'rally') {
     cpuServeUpdate(now, dt);
   }
@@ -972,6 +1102,10 @@ function update(now, dt) {
         cpuWatch(now, prevP);
       } else if (rally.phase === 'outgoing' && rally.kind === 'serve') {
         judgeServe(ev, now);
+      } else if (rally.phase === 'outgoing' && online()) {
+        // Two players: the other side calls the point; show where it landed.
+        if (ev.includes('net')) rally.phase = 'remote';
+        else if (ev.includes('bounce') && ball.bounces === 1) { showMarker(ball.firstBounce, inCourt(ball.firstBounce, -1)); rally.phase = 'remote'; }
       } else if (rally.phase === 'outgoing') {
         if (ev.includes('net')) finishRally('NET', 'bad');
         else if (ev.includes('bounce') && ball.bounces === 1) {

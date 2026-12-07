@@ -67,6 +67,21 @@
   #info div { display: flex; flex-direction: column; align-items: center; }
   #info span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
   #info b { font-size: 17px; color: var(--accent); }
+  #lobby { top: 16px; left: 50%; transform: translateX(-50%); width: 340px; max-width: calc(100% - 32px); z-index: 6; }
+  #lobby[hidden] { display: none; }
+  .tp-head { display: flex; justify-content: space-between; align-items: center; }
+  .tp-head button { padding: 2px 9px; }
+  .tp-row { display: flex; gap: 8px; }
+  .tp-row input { flex: 1; min-width: 0; font: inherit; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line);
+    background: rgba(255,255,255,.08); color: var(--fg); text-transform: uppercase; }
+  .tp-hint, .tp-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+  .tp-note { color: var(--bad); }
+  .tp-me, .tp-ask { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .tp-ask { background: rgba(215,243,74,.1); border-radius: 10px; padding: 8px 10px; }
+  .tp-list { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; }
+  .tp-list li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .tp-list em { color: var(--muted); font-size: 13px; }
+  .tp-list .tp-empty { color: var(--muted); font-size: 13px; }
   @media (max-width: 760px) { #info { gap: 12px; padding: 8px 12px; } #info b { font-size: 14px; } }
   @media (min-width: 761px) { #controls { max-width: calc(100% - 348px); } }
   @media (max-width: 760px) { #hud, #help { display: none; } }
@@ -109,8 +124,9 @@
   <button class="primary" id="calibrate" title="Hold the phone pointing at the screen, then press">Calibrate <kbd>C</kbd></button>
   <select id="hand" aria-label="Handedness"><option value="right">Right-handed</option><option value="left">Left-handed</option></select>
   <select id="view" aria-label="Camera" title="Switch with V"><option value="third">Third person</option><option value="first">First person</option></select>
-  <select id="balls" aria-label="Ball machine balls"><option value="ground">Groundstrokes</option><option value="high">High balls</option><option value="mix">Mix</option><option value="rally">Rally vs computer</option><option value="serve">Serve practice</option></select>
+  <select id="balls" aria-label="Ball machine balls"><option value="ground">Groundstrokes</option><option value="high">High balls</option><option value="mix">Mix</option><option value="rally">Rally vs computer</option><option value="serve">Serve practice</option><option value="online" hidden>Two-player match</option></select>
   <select id="level" aria-label="Ball machine speed"><option value="0">Slow balls</option><option value="1" selected>Medium balls</option><option value="2">Fast balls</option></select>
+  <button id="lobbybtn" title="Play someone on another computer">Two players</button>
   <button id="pause">Pause <kbd>Space</kbd></button>
   <button id="infobtn" title="Show stroke, swing direction, face and speed after each shot">Info: on <kbd>I</kbd></button>
   <button id="tunebtn">Tuning</button>
@@ -120,8 +136,10 @@
 <div class="panel" id="help">
   <b>How to hold the phone:</b> like a racket handle, with the top of the phone pointing at the screen and the phone on its edge.
   Hold it there and press <b>Calibrate</b> (on the phone or here). Then swing at the balls the machine sends you.
-  Your player moves to the ball on their own. <b>Rush the net:</b> hold the racket upright (elbow half bent, face to the side), then quickly straighten the elbow, bend it and straighten it again, to move in and volley (hit the ball before it bounces). The same again goes back to the baseline; in a match every point starts from the baseline. For <b>high balls</b>, swing over your head (a smash). <b>Rally vs computer:</b> a match against the computer. Serve with a toss when the dot is by your name; otherwise return its serve. <b>Info</b> (I) flashes your stroke, swing direction, racket face and speed after each shot. <b>Serve practice:</b> flick the phone straight up to toss (or press T), then serve at the ball as it drops. Open the racket face on a level swing for a slice; open it and swing low to high for a high ball.
+  Your player moves to the ball on their own. <b>Rush the net:</b> hold the racket upright (elbow half bent, face to the side), then quickly straighten the elbow, bend it and straighten it again, to move in and volley (hit the ball before it bounces). The same again goes back to the baseline; in a match every point starts from the baseline. For <b>high balls</b>, swing over your head (a smash). <b>Rally vs computer:</b> a match against the computer. Serve with a toss when the dot is by your name; otherwise return its serve. <b>Info</b> (I) flashes your stroke, swing direction, racket face and speed after each shot. <b>Two players:</b> each player opens this page on their own computer with their own phone, presses <b>Two players</b> and goes online; then one challenges the other. The challenger serves first. <b>Serve practice:</b> flick the phone straight up to toss (or press T), then serve at the ball as it drops. Open the racket face on a level swing for a slice; open it and swing low to high for a high ball.
 </div>
+
+<div class="panel" id="lobby" hidden aria-label="Two players"></div>
 
 <div class="panel" id="tune" hidden aria-label="Tuning"></div>
 

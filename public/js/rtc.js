@@ -3,7 +3,7 @@
 //   "motion"  unordered, no retransmits: latest sensor sample wins, a lost
 //             packet is better skipped than delivered late.
 //   "control" reliable and ordered: pings, calibration, game events.
-import { config } from './config.js';
+import { config, turnReady } from './config.js';
 
 export class PeerLink extends EventTarget {
   constructor(signaling, role) {
@@ -45,6 +45,7 @@ export class PeerLink extends EventTarget {
   }
 
   async start() {
+    await turnReady;                     // the TURN login, when there is one (config.js)
     const pc = this.newPc();
     this.setupChannel(pc.createDataChannel('motion', { ordered: false, maxRetransmits: 0 }));
     this.setupChannel(pc.createDataChannel('control', { ordered: true }));
@@ -55,6 +56,7 @@ export class PeerLink extends EventTarget {
   async onSignal(data) {
     if (data.sdp) {
       if (data.sdp.type === 'offer') {
+        await turnReady;
         const pc = this.newPc();
         await pc.setRemoteDescription(data.sdp);
         await pc.setLocalDescription(await pc.createAnswer());
