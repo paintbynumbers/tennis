@@ -15,7 +15,7 @@ import { config } from './config.js';
 import { MatchLink } from './matchlink.js';
 
 export const LOBBY_GAME = 7001;       // tennis in the shared lobby (ilmakkojahti uses its own protocol numbers, < 100)
-const LINK_TIMEOUT_MS = 30000;
+const LINK_TIMEOUT_MS = 45000;   // a direct try, then a TURN try
 const cleanName = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9 -]/g, '').slice(0, 12).trim();
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const REASONS = {
@@ -200,6 +200,7 @@ export function setupTwoPlayer({ panel, button, store, onStart, onMessage, onEnd
     get playing() { return state === 'playing'; },
     get state() { return state; },
     get players() { return players; },
+    get link() { return link; },
     send: (msg) => link?.send(msg),
     sendFast: (msg) => link?.send(msg, true),
     open: () => toggle(true),

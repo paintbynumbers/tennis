@@ -30,16 +30,13 @@ export const config = { ...defaults, ...(window.TENNIS_CONFIG || {}) };
 
 // The owner's TURN server (the one ilmakkojahti uses), added to iceServers once
 // its login has been fetched. The login is never in the page source: the lobby
-// Worker hands it out. Resolves (true/false) within a few seconds either way;
-// rtc.js waits for it before a phone link starts, matchlink.js gets its login
-// from the lobby's match message instead.
+// Worker hands it out. Nothing waits for this up front: links try STUN first
+// and only a fallback try (rtc.js, matchlink.js) uses TURN. Resolves true/false.
 export const turnReady = !config.turnUrl || typeof fetch === 'undefined' ? Promise.resolve(false)
-  : Promise.race([
-    fetch(config.turnUrl, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+  : fetch(config.turnUrl, { cache: 'no-store', signal: AbortSignal.timeout?.(20000) })
+    .then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (!j?.turn?.urls) return false;
       config.turn = j.turn;
       config.iceServers = [...config.iceServers, j.turn];
       return true;
-    }).catch(() => false),
-    new Promise((r) => setTimeout(() => r(false), 4000)),
-  ]);
+    }).catch(() => false);

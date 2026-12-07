@@ -3,15 +3,17 @@
 // game), with the lessons learned there:
 // - No trickle: the whole description, candidates included, goes through the
 //   lobby once gathering is complete, or once the public (STUN) address and,
-//   when there is a TURN server, the TURN address are known (or after GATHER_MS
-//   with what it has).
+//   on the TURN try, the TURN address are known (or after GATHER_MS with what
+//   it has).
+// - STUN first: the first try has no TURN server, so the link is direct when it
+//   can be. If it fails, or hasn't opened in DIRECT_MS, the host starts a second
+//   try that adds the TURN server (ICE still prefers a direct route there).
 // - The remote description goes in without its candidate lines; they are added
 //   once our own gathering is done (Chrome can otherwise end gathering early
 //   when the peer's host candidate is an address of this machine).
 // - When every check goes unanswered, the same candidates under a fresh
 //   foundation start the checks again (a few rounds).
-// - STUN plus the TURN server the lobby hands out (the owner's own); ICE still
-//   prefers a direct route.
+// - The TURN server is the owner's own; the lobby hands out its login.
 // Two negotiated channels: "game" reliable and ordered (shots, results), "fast"
 // unordered without retransmits (player positions).
 // Events: 'open', 'message' (parsed JSON; detail.fast for the fast channel),
@@ -20,6 +22,7 @@ import { config } from './config.js';
 
 const GATHER_MS = 8000;
 const MAX_ROUNDS = 3;
+const DIRECT_MS = 10000;   // how long the direct try gets before the TURN try
 
 function splitSdp(sdp) {
   const keep = [], cands = [];
@@ -37,16 +40,26 @@ export class MatchLink extends EventTarget {
     super();
     this.host = host;
     this.sendSignal = sendSignal;
-    this.gathered = false; this.isOpen = false; this.ended = false;
-    this.remoteCands = []; this.remoteAll = []; this.rounds = 0;
-    this.sawSrflx = false; this.sawRelay = false; this.path = '';
+    this.isOpen = false; this.ended = false; this.path = '';
     // The lobby's TURN login, or else the one the page fetched (config.js).
+    this.turn = turn || config.turn || null;
+    this.try = 0;
+    if (host) this.attempt(1);
+  }
+
+  // Try 1 is STUN only (a direct link whenever one exists); try 2, the
+  // fallback, adds the TURN server. The host starts each try; its offer says
+  // which, and the other side follows.
+  attempt(n) {
+    if (this.pc) { this.pc.onconnectionstatechange = null; try { this.pc.close(); } catch { /* closed */ } }
+    clearInterval(this.gatherTimer); clearTimeout(this.directTimer);
+    this.try = n;
+    this.gathered = false; this.remoteCands = []; this.remoteAll = []; this.rounds = 0;
+    this.sawSrflx = false; this.sawRelay = false;
     const stun = config.iceServers.filter((s) => s !== config.turn);
-    turn = turn || config.turn || null;
-    const servers = turn ? [...stun, turn] : stun;
-    this.turnOn = !!turn;
+    this.turnOn = n >= 2 && !!this.turn;
     let pc;
-    try { pc = new RTCPeerConnection({ iceServers: servers }); } catch (e) {
+    try { pc = new RTCPeerConnection({ iceServers: this.turnOn ? [...stun, this.turn] : stun }); } catch (e) {
       // A TURN address the browser refuses: go on without it rather than fail the match.
       console.warn('match: turn server refused', e);
       this.turnOn = false;
@@ -61,37 +74,51 @@ export class MatchLink extends EventTarget {
     };
     this.dc.onmessage = onmsg(false);
     this.fast.onmessage = onmsg(true);
-    this.dc.onopen = () => { this.isOpen = true; this.refreshPath(); this.emit('open'); };
-    this.dc.onclose = () => this.end('closed', 'the link closed');
+    this.dc.onopen = () => { if (pc !== this.pc) return; clearTimeout(this.directTimer); this.isOpen = true; this.refreshPath(); this.emit('open'); };
+    this.dc.onclose = () => { if (pc === this.pc && this.isOpen) this.end('closed', 'the link closed'); };
     pc.onicecandidate = (e) => {
-      if (!e.candidate) return;
+      if (!e.candidate || pc !== this.pc) return;
       if (e.candidate.type === 'srflx') this.sawSrflx = true;
       if (e.candidate.type === 'relay') this.sawRelay = true;
       if (this.sawSrflx && (!this.turnOn || this.sawRelay)) this.done();
     };
-    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') this.done(); };
+    pc.onicegatheringstatechange = () => { if (pc === this.pc && pc.iceGatheringState === 'complete') this.done(); };
     pc.onconnectionstatechange = () => {
+      if (pc !== this.pc) return;
       const st = pc.connectionState;
       if (st === 'failed') {
         if (this.isOpen) this.end('closed', 'the link was lost');
-        else if (!this.knockAgain()) this.end('failed', this.turnOn ? 'no route between the computers, not even through TURN' : 'no direct route between the computers');
+        else if (!this.knockAgain()) this.fallback();
       } else if (st === 'closed' || (st === 'disconnected' && this.isOpen)) {
         // "disconnected" can recover; give it a few seconds.
         clearTimeout(this.dropTimer);
-        this.dropTimer = setTimeout(() => { if (['disconnected', 'closed', 'failed'].includes(pc.connectionState)) this.end('closed', 'the link was lost'); }, 5000);
+        this.dropTimer = setTimeout(() => { if (pc === this.pc && ['disconnected', 'closed', 'failed'].includes(pc.connectionState)) this.end('closed', 'the link was lost'); }, 5000);
       }
     };
+    this.t0 = performance.now();
     this.gatherTimer = setInterval(() => {
       if (!this.gathered && performance.now() - this.t0 > GATHER_MS && pc.localDescription?.sdp.includes('a=candidate:')) this.done();
     }, 250);
-    this.t0 = performance.now();
-    if (host) pc.createOffer().then((o) => pc.setLocalDescription(o)).catch((e) => this.end('failed', String(e)));
+    // The host gives a direct try DIRECT_MS after sending its offer before falling back to TURN.
+    if (this.host) pc.createOffer().then((o) => pc.setLocalDescription(o)).catch((e) => this.end('failed', String(e)));
+  }
+
+  // The direct try failed: try again with TURN (host), or wait for the host's new offer.
+  fallback() {
+    if (this.ended || this.isOpen) return;
+    if (this.try < 2 && this.turn) {
+      if (this.host) { console.log('match: no direct route, trying again with TURN'); this.attempt(2); }
+      return;   // the other side waits for the host's TURN offer (the lobby timeout covers a host that never sends one)
+    }
+    this.end('failed', this.turnOn ? 'no route between the computers, not even through TURN' : 'no direct route between the computers');
   }
 
   // A description from the other player.
   onSignal(text) {
     let d; try { d = JSON.parse(text); } catch { return; }
     if (!d || !d.sdp || this.ended) return;
+    if (d.type === 'offer' && !this.host && (d.try || 1) !== this.try) this.attempt(d.try || 1);
+    if ((d.try || 1) !== this.try) return;            // an answer to an earlier try
     const parts = splitSdp(d.sdp);
     this.remoteCands = parts.cands;
     const pc = this.pc;
@@ -112,13 +139,20 @@ export class MatchLink extends EventTarget {
     this.gathered = true;
     clearInterval(this.gatherTimer);
     const d = this.pc.localDescription;
-    this.sendSignal(JSON.stringify({ type: d.type, sdp: d.sdp }));
+    this.sendSignal(JSON.stringify({ type: d.type, sdp: d.sdp, try: this.try }));
     this.addRemoteCands();
+    // A direct try that hasn't opened in a while: fall back to TURN.
+    if (this.host && this.try === 1 && this.turn) {
+      const pc = this.pc;
+      clearTimeout(this.directTimer);
+      this.directTimer = setTimeout(() => { if (pc === this.pc && !this.isOpen) this.fallback(); }, DIRECT_MS);
+    }
   }
 
   addRemoteCands() {
     const cands = this.remoteCands;
     if (!cands.length) return;
+    if (globalThis.__blockDirect && !this.turnOn) return;   // test hook: a direct try that can't connect
     this.remoteCands = [];
     this.remoteAll = cands;
     for (const c of cands) this.pc.addIceCandidate({ candidate: c, sdpMid: '0' }).catch(() => {});
@@ -153,8 +187,8 @@ export class MatchLink extends EventTarget {
   }
 
   send(msg, fast = false) {
-    const ch = fast && this.fast.readyState === 'open' ? this.fast : this.dc;
-    if (ch.readyState !== 'open') return false;
+    const ch = fast && this.fast?.readyState === 'open' ? this.fast : this.dc;
+    if (ch?.readyState !== 'open') return false;
     if (fast && ch.bufferedAmount > 8192) return false;
     try { ch.send(JSON.stringify(msg)); return true; } catch { return false; }
   }
@@ -164,7 +198,8 @@ export class MatchLink extends EventTarget {
     this.ended = true;
     clearInterval(this.gatherTimer);
     clearTimeout(this.dropTimer);
-    try { this.dc.close(); this.fast.close(); this.pc.close(); } catch { /* already closed */ }
+    clearTimeout(this.directTimer);
+    try { this.dc?.close(); this.fast?.close(); this.pc?.close(); } catch { /* already closed */ }
     this.emit(type, { reason });
   }
 

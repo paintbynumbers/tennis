@@ -258,7 +258,7 @@ let rally = null;           // { phase: 'incoming'|'outgoing', ... }
 let nextFeed = 1.5;         // seconds until the machine fires
 const session = { balls: 0, hits: 0, in: 0, streak: 0 };
 window.__stats = phone.stats;
-const debug = window.__practice = { setNet: (on) => setNet(on), netGesture: () => netGesture, get atNet() { return atNet; }, shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
+const debug = window.__practice = { phoneLink: phone.link, setNet: (on) => setNet(on), netGesture: () => netGesture, get atNet() { return atNet; }, shoulderPos: (o) => shoulderPos(o), TUNE, tuning, swings: [], results: [], pose, detector, session, get rally() { return rally; } };
 
 const info = createShotInfo($('info'), { store, button: $('infobtn'), showFor: () => TUNE.infoShow });
 debug.info = info;
@@ -1050,14 +1050,13 @@ function serveDone(result, cls) {
 debug.toss = (rise = 1.1) => toss(rise);
 // Test hook: wait for a tossed ball to come down to `height`, then serve at it with the racket aimed at it.
 debug.perfectServe = (height = 2.35, extra = {}) => new Promise((resolve) => {
-  const wait = () => {
-    if (rally?.phase !== 'toss' || ball.v[1] > 0 || ball.p[1] > height) { setTimeout(wait, 5); return; }
+  // Fired from the game loop (not a timer), so a busy page can't miss the moment.
+  debug.serveAt = { height, fire: () => {
     const t = rally.hist.at(-1).t;
     const shaft = new THREE.Vector3(...ball.p).sub(shoulderPos(new THREE.Vector3())).normalize().toArray();
     const s = { t, detectedAt: t, speed: 16, speedDeg: 917, type: 'smash', faceTilt: 0, faceYaw: 0, lift: 0, hasOrientation: true, shaft, ...extra };
     onSwing(s); resolve(s);
-  };
-  wait();
+  } };
 });
 
 // ---------- Loop ----------
@@ -1086,6 +1085,7 @@ function update(now, dt) {
       const ev = step(ball, SUB);
       if (!rally) continue;
       if (rally.phase === 'toss') { rally.hist.push({ t: now - acc, p: [...ball.p] }); if (rally.hist.length > 400) rally.hist.shift(); }
+      if (rally.phase === 'toss' && debug.serveAt && ball.v[1] <= 0 && ball.p[1] <= debug.serveAt.height) { const f = debug.serveAt.fire; debug.serveAt = null; f(); }
       if (rally.phase === 'incoming' && rally.cpuServe && !rally.hit && (ev.includes('net') || (ev.includes('bounce') && ball.bounces === 1 && !inServiceBox(ball.firstBounce, serveSide, false)))) {
         if (ball.firstBounce) showMarker(ball.firstBounce, false);
         serveFault(true);

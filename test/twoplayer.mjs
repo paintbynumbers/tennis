@@ -9,11 +9,14 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 const port = 8098;
-const server = spawn('node', ['dev-server/server.js'], { env: { ...process.env, PORT: port }, stdio: 'inherit' });
+// A TURN login that leads nowhere: the links must still go direct, and use it only as a fallback.
+const server = spawn('node', ['dev-server/server.js'], { env: { ...process.env, PORT: port, TURN_URLS: 'turn:127.0.0.1:9', TURN_USER: 'test', TURN_PASS: 'test' }, stdio: 'inherit' });
 await new Promise((r) => setTimeout(r, 600));
 const browser = await chromium.launch();
 let ok = false;
 const errors = [];
+// Toss as soon as the server has walked to the serving spot.
+const tossWhenReady = (p) => p.waitForFunction(() => { window.__practice.toss(1.1); return window.__practice.rally?.phase === 'toss'; }, null, { timeout: 10000, polling: 100 });
 const check = (cond, msg) => { if (!cond) throw new Error(msg); };
 try {
   const open = async (tag) => {
@@ -39,14 +42,16 @@ try {
   for (const p of [a, b]) await p.waitForFunction(() => window.__practice.online.tp.playing, null, { timeout: 30000 });
   console.log(`link open after ${Date.now() - t0} ms`);
   for (const p of [a, b]) check(await p.evaluate(() => document.getElementById('balls').value === 'online' && !document.getElementById('score').hidden), 'both should be in a two-player match');
+  const first = await a.evaluate(() => ({ try: window.__practice.online.tp.link.try, turnOn: window.__practice.online.tp.link.turnOn }));
+  console.log('match link:', JSON.stringify(first));
+  check(first.try === 1 && !first.turnOn, 'the match link should go direct first, without TURN');
   check(await a.evaluate(() => window.__practice.online.opp.name) === 'BEN' && await b.evaluate(() => window.__practice.online.opp.name) === 'ANNA', 'names');
 
   const n0 = { a: await a.evaluate(() => window.__practice.results.length), b: await b.evaluate(() => window.__practice.results.length) };
   // Anna (the challenger) serves.
   await a.waitForFunction(() => window.__practice.rally?.kind === 'serve' && window.__practice.rally.phase === 'ready', null, { timeout: 15000 });
   await b.waitForFunction(() => window.__practice.rally?.kind === 'cpuserve', null, { timeout: 15000 });
-  await a.waitForTimeout(900);
-  await a.evaluate(() => window.__practice.toss(1.1));
+  await tossWhenReady(a);
   await b.waitForFunction(() => window.__practice.rally?.remote && window.__practice.rally.phase === 'cputoss', null, { timeout: 5000 });
   await a.evaluate(() => window.__practice.perfectServe(2.35));
   // Ben gets the serve and returns it.
@@ -70,8 +75,7 @@ try {
 
   // A first-serve fault: the receiver calls it, the server serves again.
   await a.waitForFunction(() => window.__practice.rally?.kind === 'serve' && window.__practice.rally.phase === 'ready', null, { timeout: 15000 });
-  await a.waitForTimeout(900);
-  await a.evaluate(() => window.__practice.toss(1.1));
+  await tossWhenReady(a);
   await a.evaluate(() => window.__practice.perfectServe(2.35, { faceTilt: 60 }));   // wide open face: long
   await a.waitForFunction(() => window.__practice.rally?.phase === 'done', null, { timeout: 8000 });
   await a.waitForFunction(() => window.__practice.rally?.kind === 'serve' && window.__practice.rally.phase === 'ready', null, { timeout: 15000 });
@@ -79,12 +83,52 @@ try {
   console.log('after a long serve, anna sees:', second);
   check(second === 'SECOND SERVE', 'a long first serve should be a fault, then a second serve');
 
+  // Phone link: direct (STUN) first; TURN only after a direct try that doesn't connect.
+  {
+    const scr = await (await browser.newContext()).newPage();
+    scr.on('pageerror', (e) => { console.log('[screen error]', e.message); errors.push(e.message); });
+    await scr.goto(`http://localhost:${port}/`);
+    await scr.waitForFunction(() => document.querySelector('#url a'), null, { timeout: 15000 });
+    const phone = await (await browser.newContext()).newPage();
+    await phone.goto(`${await scr.locator('#url a').getAttribute('href')}&sim`);
+    await scr.waitForFunction(() => window.__stats.connected, null, { timeout: 15000 });
+    const direct = await scr.evaluate(() => window.__practice.phoneLink.usingTurn);
+    console.log('phone link, first try uses TURN:', direct);
+    check(direct === false, 'the phone link should connect without TURN first');
+    await phone.close(); await scr.close();
+    // Now the direct try can't connect (both sides drop the other's addresses): it falls back to TURN.
+    const scr2 = await (await browser.newContext()).newPage();
+    const block = async (p) => p.addInitScript(() => { window.__blockDirect = true; });
+    await block(scr2);
+    await scr2.goto(`http://localhost:${port}/`);
+    await scr2.waitForFunction(() => document.querySelector('#url a'), null, { timeout: 15000 });
+    const phone2 = await (await browser.newContext()).newPage();
+    await block(phone2);
+    await phone2.goto(`${await scr2.locator('#url a').getAttribute('href')}&sim`);
+    await scr2.waitForFunction(() => window.__practice.phoneLink.usingTurn && window.__stats.connected, null, { timeout: 30000 });
+    console.log('phone link: direct try blocked -> second try with TURN');
+    await phone2.close(); await scr2.close();
+  }
+
   // Ben leaves: Anna is back to what was on before.
   await b.evaluate(() => window.__practice.online.tp.leave());
   await a.waitForFunction(() => document.getElementById('balls').value !== 'online', null, { timeout: 10000 });
   const after = await a.evaluate(() => ({ mode: document.getElementById('balls').value, note: document.querySelector('#lobby .tp-note')?.textContent }));
   console.log('after ben left:', JSON.stringify(after));
   check(after.mode === 'ground' && /BEN left/.test(after.note), 'anna should be told and go back to practice');
+  // Match link fallback: when the direct try can't connect, the host tries again with TURN.
+  {
+    for (const p of [a, b]) await p.evaluate(() => { window.__blockDirect = true; });
+    await a.waitForFunction(() => window.__practice.online.tp.players.some((p) => p.name === 'BEN' && p.status === 'available'), null, { timeout: 10000 });
+    await a.evaluate(() => window.__practice.online.tp.challenge('BEN'));
+    await b.waitForFunction(() => document.querySelector('#lobby [data-a=accept]'), null, { timeout: 10000 });
+    await b.click('#lobby [data-a=accept]');
+    const t1 = Date.now();
+    for (const p of [a, b]) await p.waitForFunction(() => window.__practice.online.tp.playing, null, { timeout: 45000 });
+    const l = await a.evaluate(() => ({ try: window.__practice.online.tp.link.try, turnOn: window.__practice.online.tp.link.turnOn }));
+    console.log(`match link with the direct try blocked: open after ${Date.now() - t1} ms`, JSON.stringify(l));
+    check(l.try === 2 && l.turnOn, 'a match link that cannot go direct should fall back to a TURN try');
+  }
   ok = errors.length === 0;
 } finally {
   await browser.close();

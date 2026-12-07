@@ -74,6 +74,9 @@ to what they were practising.
   half the ping. The side the ball is coming to calls the point (net, out, fault, double fault,
   missed) and tells the other, so every point is called once; both keep the same score. Positions go
   20 times a second over an unreliable channel; shots, tosses and results over a reliable one.
+- STUN first, TURN only as a fallback, for both links: the first try has no TURN server at all, so
+  a direct route is used whenever one exists. Only if it fails or hasn't connected (phone 8 s, match
+  10 s) does a second try add TURN, and ICE still prefers a direct route there.
 - TURN: the owner's TURN server (the one ilmakkojahti uses). For the match link the lobby hands the
   login over with the match. For the phone link the pages fetch it from the same Worker's
   `GET /turn` (only answered for `https://paintbynumbers.github.io`; added in ilmakkojahti

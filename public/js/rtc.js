@@ -3,7 +3,15 @@
 //   "motion"  unordered, no retransmits: latest sensor sample wins, a lost
 //             packet is better skipped than delivered late.
 //   "control" reliable and ordered: pings, calibration, game events.
+// STUN first: the first try has no TURN server, so the link is direct whenever
+// it can be. Only when that try fails (or hasn't connected in DIRECT_MS) does
+// the host try again with the owner's TURN server (config.js) as well; the
+// offer says so, and the phone then adds it too. ICE still prefers a direct
+// route on that try.
 import { config, turnReady } from './config.js';
+
+const DIRECT_MS = 8000;
+const stunOnly = () => config.iceServers.filter((s) => s !== config.turn);
 
 export class PeerLink extends EventTarget {
   constructor(signaling, role) {
@@ -21,43 +29,58 @@ export class PeerLink extends EventTarget {
     signaling.addEventListener('signal', (e) => this.onSignal(e.detail.data));
   }
 
-  newPc() {
+  newPc(useTurn = false) {
     if (this.pc) this.pc.close();
+    clearTimeout(this.directTimer);
     this.channels = {};
     this.pendingIce = [];
-    const pc = new RTCPeerConnection({ iceServers: config.iceServers });
+    this.usingTurn = useTurn && !!config.turn;
+    let pc;
+    try { pc = new RTCPeerConnection({ iceServers: this.usingTurn ? [...stunOnly(), config.turn] : stunOnly() }); } catch {
+      this.usingTurn = false;          // a TURN address the browser refuses: go on without it
+      pc = new RTCPeerConnection({ iceServers: stunOnly() });
+    }
     this.pc = pc;
     pc.onicecandidate = (e) => { if (e.candidate) this.sig.send({ ice: e.candidate }); };
     pc.onconnectionstatechange = () => {
       if (pc !== this.pc) return;
       this.emit('state', pc.connectionState);
-      if (pc.connectionState === 'connected') this.failures = 0;
+      if (pc.connectionState === 'connected') { this.failures = 0; clearTimeout(this.directTimer); }
       if (pc.connectionState === 'failed') {
         this.failures = (this.failures || 0) + 1;
         this.iceReport().then((r) => { this.lastReport = r; this.emit('ice-report', r); });
-        // Retry with a fresh ICE gathering a couple of times, then stop: a
-        // network that blocks direct links will not change by retrying.
-        if (this.role === 'host' && this.failures < 3) setTimeout(() => this.start(), 500);
+        // Retry with a fresh ICE gathering (now with TURN as a fallback) a couple
+        // of times, then stop: a network that blocks every route will not change by retrying.
+        if (this.role === 'host' && this.failures < 3) setTimeout(() => this.start(true), 500);
       }
     };
     pc.ondatachannel = (e) => this.setupChannel(e.channel);
     return pc;
   }
 
-  async start() {
-    await turnReady;                     // the TURN login, when there is one (config.js)
-    const pc = this.newPc();
+  // withTurn: the fallback try, with the TURN server as well as STUN.
+  async start(withTurn = false) {
+    if (withTurn) await turnReady;     // long since fetched by now (config.js)
+    const pc = this.newPc(withTurn);
     this.setupChannel(pc.createDataChannel('motion', { ordered: false, maxRetransmits: 0 }));
     this.setupChannel(pc.createDataChannel('control', { ordered: true }));
     await pc.setLocalDescription(await pc.createOffer());
-    this.sig.send({ sdp: pc.localDescription });
+    this.sig.send({ sdp: pc.localDescription, turn: this.usingTurn });
+    // A direct try that hasn't connected in a while: try again with TURN.
+    if (!this.usingTurn) {
+      this.directTimer = setTimeout(async () => {
+        if (pc !== this.pc || pc.connectionState === 'connected' || !(await turnReady) || pc !== this.pc) return;
+        console.log('phone link: no direct route yet, trying again with TURN');
+        this.start(true);
+      }, DIRECT_MS);
+    }
   }
 
   async onSignal(data) {
     if (data.sdp) {
       if (data.sdp.type === 'offer') {
-        await turnReady;
-        const pc = this.newPc();
+        if (data.turn) await turnReady;
+        const pc = this.newPc(!!data.turn);
         await pc.setRemoteDescription(data.sdp);
         await pc.setLocalDescription(await pc.createAnswer());
         this.sig.send({ sdp: pc.localDescription });
@@ -66,6 +89,7 @@ export class PeerLink extends EventTarget {
       }
       for (const c of this.pendingIce.splice(0)) await this.pc.addIceCandidate(c).catch(() => {});
     } else if (data.ice) {
+      if (globalThis.__blockDirect && !this.usingTurn) return;   // test hook: a direct try that can't connect
       if (this.pc && this.pc.remoteDescription) await this.pc.addIceCandidate(data.ice).catch(() => {});
       else this.pendingIce.push(data.ice);
     }
@@ -130,7 +154,7 @@ export class PeerLink extends EventTarget {
     return {
       local: count(local), remote: count(remote),
       pairs: Object.entries(pairs).map(([k, n]) => `${k} ${n}`).join(', ') || 'none',
-      turn: config.iceServers.some((s) => [].concat(s.urls).some((u) => u.startsWith('turn'))),
+      turn: !!this.usingTurn,
     };
   }
 
